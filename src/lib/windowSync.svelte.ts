@@ -556,15 +556,14 @@ export class WindowSync {
 
 		const stopEffect = $effect.root(() => {
 			$effect(() => {
-				if (stopped || this.destroyed) {
-					return;
-				}
+				if (stopped || this.destroyed) return;
 
 				/**
 				 * readProps måste läsa reaktiva värden
 				 * så att Svelte kan spåra förändringar.
 				 */
 				const currentProps = readProps();
+				// const currentSnapshot = this.getTransportProps(win, sourceRuntimeId);
 
 				const transportProps = this.prepareForTransport(
 					currentProps,
@@ -606,6 +605,12 @@ export class WindowSync {
 					console.log("felaktigt ..");
 					return;
 				}
+
+				// Stanna lokalt om fönstret inte behöver sända över BroadcastChannel
+				if (manager && !manager.shouldBroadcast(win)) {
+					return;
+				}
+
 				// Läge A : Jag är en parent vars Child har detachats
 				// this.wMangerId === parent.wManagerId && ChildProcess.wManagerID !== this.wManagerId
 

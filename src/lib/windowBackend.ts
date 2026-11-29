@@ -491,14 +491,15 @@ export class WindowBackendManager implements WindowBackend {
 				descriptor.subtree ?? [descriptor],
 			),
 		);
-		console.log(
-			"json  ",
-			JSON.stringify(
-				descriptor.subtree ?? [descriptor],
-				null,
-				2,
-			),
-		);
+		// console.log(
+		// 	"json  ",
+		// 	JSON.stringify(
+		// 		descriptor.subtree ?? [descriptor],
+		// 		null,
+		// 		2,
+		// 	),
+		// );
+		//
 		// localStorage.setItem(
 		// 	initStorageKey(descriptor.winId),
 		// 	JSON.stringify({

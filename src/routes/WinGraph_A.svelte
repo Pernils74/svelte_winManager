@@ -62,9 +62,9 @@ async function start() {
 			graphWin.props.cloud = nextCloud;
 		}
 
-		// if (graphWin) {
-		// 	await wManager.updateData(graphWin, nextCloud);
-		// }
+		if (graphWin) {
+			await wManager.updateData(graphWin, nextCloud);
+		}
 
 		// Ge webbläsaren andrum mellan varje batch
 		await new Promise((r) => setTimeout(r, updateMs));

@@ -627,48 +627,6 @@ export class WindowManager {
 		return rootWin;
 	}
 
-	async restoreSubtree_old(
-		descriptors: ExternalWindowDescriptor[],
-	): Promise<void> {
-		let rootWin: WindowInstance | undefined;
-
-		for (const descriptor of descriptors) {
-			const component = await getComponentByKey(
-				descriptor.componentKey,
-			);
-
-			const isSubtreeRoot = descriptor.winId === descriptors[0].winId;
-
-			this.open(component, {
-				winId: descriptor.winId,
-				title: descriptor.title,
-				parentId: isSubtreeRoot ? null : descriptor.parentId,
-				renderTargetWinId: isSubtreeRoot ? WINDOW_MANAGER_ROOT_ID : descriptor.renderTargetWinId,
-				left: isSubtreeRoot ? 0 : descriptor.rect.left,
-				top: isSubtreeRoot ? 0 : descriptor.rect.top,
-				width: descriptor.rect.width,
-				height: descriptor.rect.height,
-			});
-
-			const win = this.find(descriptor.winId);
-
-			if (win) {
-				Object.assign(win.props, descriptor.props);
-
-				// win.wManagerId = descriptor.wManagerId;
-				win.wManagerId = this.wManagerId;
-
-				if (descriptor.winId === descriptors[0].winId) {
-					rootWin = win;
-				}
-				// this.focus(win);
-			}
-		}
-		if (rootWin) {
-			this.focus(rootWin);
-		}
-	}
-
 	// I WindowManager (windowManager.svelte.ts)
 	// Överst i windowManager.svelte.ts
 	// import { getComponentByKey, getComponentKey, registerComponents } from "./windowComponentRegistry.ts";
@@ -799,11 +757,68 @@ export class WindowManager {
 		return true;
 	}
 
+	private isSameSyncTarget(a: WindowInstance, b: WindowInstance): boolean {
+		if (a.winId === b.winId) return false;
+
+		// 1. Samma syskongrupp (t.ex. två instanser av samma komponent under samma parent)
+		const sameSiblingGroup = a.parentId !== null &&
+			a.parentId === b.parentId &&
+			a.componentKey === b.componentKey;
+
+		// 2. Direkt förälder/barn-koppling (t.ex. DataCreator -> WinGraph_B)
+		const isParentChild = a.parentId === b.winId ||
+			b.parentId === a.winId;
+
+		return sameSiblingGroup || isParentChild;
+	}
+
+	shouldBroadcast(win: WindowInstance): boolean {
+		// 1. Finns det ett ghost i min windowManager? -> Broadcast!
+		const hasGhost = this.windows.some(
+			(w) =>
+				w.winId !== WINDOW_MANAGER_ROOT_ID &&
+				w.wManagerId !== this.wManagerId &&
+				this.isSameSyncTarget(win, w),
+		);
+		if (hasGhost) return true;
+
+		// 2. Finns det någon lokal partner i samma wManagerId?
+		const hasLocalPartner = this.windows.some(
+			(w) =>
+				w.winId !== WINDOW_MANAGER_ROOT_ID &&
+				w.wManagerId === this.wManagerId &&
+				this.isSameSyncTarget(win, w),
+		);
+
+		// Om en lokal partner finns -> stanna lokalt (ingen broadcast)
+		if (hasLocalPartner) return false;
+
+		// 3. Ingen lokal partner finns: sänd bara om detta fönster faktiskt är
+		// en detachad/extern instans (så att ensamma fönster i huvudappen inte sänder i onödan)
+		const parentIsMissingLocally = win.parentId !== null &&
+			win.parentId !== WINDOW_MANAGER_ROOT_ID &&
+			!this.find(win.parentId);
+
+		return Boolean(win.isDetached || parentIsMissingLocally);
+	}
+
 	async updateData<TData>(
 		win: WindowInstance<any, TData>,
 		data: TData,
 	): Promise<void> {
 		win.data = data;
+		// Uppdatera eventuella lokala mottagare i samma wManagerId direkt i minnet
+		for (const target of this.windows) {
+			if (
+				target.wManagerId === this.wManagerId &&
+				this.isSameSyncTarget(win, target)
+			) {
+				target.data = data;
+			}
+		}
+
+		// Skicka bara ut på BroadcastChannel om det behövs
+		if (!this.shouldBroadcast(win)) return;
 
 		await this.sync.sendData(
 			win.winId,
@@ -902,6 +917,10 @@ export class WindowManager {
 	}
 
 	private publishProps(win: WindowInstance): void {
+		console.log("publish props ", this.shouldBroadcast(win));
+
+		if (!this.shouldBroadcast(win)) return;
+		// ... resten av din befintliga kod
 		this.sync.getTransportProps(win);
 
 		void this.sync.send(
