@@ -27,9 +27,10 @@ let {
 				<th>WinId</th>
 				<th>Win title</th>
 
-				<th>Parent</th>
+				<th>ParentId</th>
 				<th>wManagerId</th>
 				<th>Detached</th>
+				<th>RenderTargetId</th>
 			</tr>
 		</thead>
 
@@ -39,9 +40,10 @@ let {
 					<td>{win.winId}</td>
 					<td>{win.title}</td>
 
-					<td>{win.renderTargetWinId ?? "ROOT"}</td>
+					<td>{win.parentId ?? "ROOT"}</td>
 					<td>{win.wManagerId}</td>
 					<td>{wManager.find(win.renderTargetWinId)?.wManagerId != wManager.wManagerId ? "✅" : ""}</td>
+					<td>{win.renderTargetWinId ?? "ROOT"}	</td>
 				</tr>
 			{/each}
 		</tbody>

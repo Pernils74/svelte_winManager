@@ -6,7 +6,7 @@ import {
 } from "./windowComponentRegistry.ts";
 import { WindowSync } from "./windowSync.svelte.ts";
 
-import { createWindowBackend, type ExternalWindowDescriptor, type WindowBackend } from "./windowBackend.ts";
+import { createWindowBackend, type ExternalWindowDescriptor, type WindowBackend } from "./windowBackend.svelte.ts";
 
 export const WINDOW_MANAGER_ROOT_ID = "wm_root";
 export const EPSILON = 3;
@@ -93,7 +93,7 @@ export interface WindowComponentProps<TProps extends Record<string, unknown> = R
 	renderTargetWinId: WindowId | null;
 }
 
-import { type WindowViewPortType } from "./windowBackend.ts";
+import { type WindowViewPortType } from "./windowBackend.svelte.ts";
 
 export interface WindowInstance<
 	TProps extends Record<string, unknown> = Record<string, unknown>,
@@ -128,7 +128,7 @@ export interface WindowInstance<
 
 	boundingEl: HTMLElement | null;
 	rect: WindowRect;
-	isDetached?: boolean;
+	// isDetached?: boolean;
 	// renderStrategy?: RenderStrategy;
 	runtime?: { type?: string; id?: string };
 	context?: unknown;
@@ -395,24 +395,6 @@ export class WindowManager {
 		return result;
 	}
 
-	getRenderChildren(renderTargetWinId: WindowId): WindowInstance[] {
-		return this.windows.filter(
-			(win) => win.renderTargetWinId === renderTargetWinId,
-		);
-	}
-
-	getRenderDescendants(renderTargetWinId: WindowId): WindowInstance[] {
-		const result: WindowInstance[] = [];
-		const visit = (id: WindowId) => {
-			for (const child of this.getRenderChildren(id)) {
-				result.push(child);
-				visit(child.winId);
-			}
-		};
-		visit(renderTargetWinId);
-		return result;
-	}
-
 	getOrphanWorkspaceWindows(): WindowInstance[] {
 		return this.windows.filter((win) => {
 			if (win.winId === WINDOW_MANAGER_ROOT_ID || win.isMinimized || win.wManagerId !== this.wManagerId) {
@@ -530,13 +512,83 @@ export class WindowManager {
 		target: Exclude<WindowViewPortType, "workspace">,
 	): Promise<void> {
 		const detachedManagerId = crypto.randomUUID();
+
+		// 1. De fönster som fysiskt renderas inuti detta fönster (följer med till nya fliken)
+		const visualSubtree = [
+			win,
+			...this.getDescendants(win.winId),
+		];
+		const visualIds = new Set(visualSubtree.map((n) => n.winId));
+
+		// 2. Logiska barn (parentId) som renderas utanför (t.ex. på skrivbordet) -> ska bli ghosts i nya fliken!
+		const logicalGhosts = this.windows.filter(
+			(n) =>
+				n.winId !== WINDOW_MANAGER_ROOT_ID &&
+				!visualIds.has(n.winId) &&
+				n.parentId !== null &&
+				visualIds.has(n.parentId),
+		);
+
+		const allNodes = [...visualSubtree, ...logicalGhosts];
+
+		const descriptors = allNodes.map(
+			(node): ExternalWindowDescriptor => {
+				const movesWithSubtree = visualIds.has(node.winId) && node.wManagerId === this.wManagerId;
+
+				return {
+					// Bara de som faktiskt flyttar med får det nya detachedManagerId!
+					// Ghosts behåller huvudflikens (eller sin egen) wManagerId.
+					wManagerId: movesWithSubtree ? detachedManagerId : node.wManagerId,
+
+					winId: node.winId,
+					title: node.title,
+					componentKey: node.componentKey,
+					parentId: node.parentId,
+					renderTargetWinId: node.winId === win.winId ? WINDOW_MANAGER_ROOT_ID : node.renderTargetWinId,
+					props: this.sync.getTransportProps(node),
+					data: node.data,
+					rect: { ...node.rect },
+				};
+			},
+		);
+
+		await this.sync.open(
+			{
+				...descriptors[0],
+				subtree: descriptors,
+			},
+			target,
+		);
+
+		// Markera ENBART det visuella subträdet som ghosts i nuvarande runtime
+		for (const node of visualSubtree) {
+			if (node.wManagerId === this.wManagerId) {
+				node.wManagerId = detachedManagerId;
+			}
+		}
+	}
+
+	async detachWindow_old(
+		win: WindowInstance,
+		target: Exclude<WindowViewPortType, "workspace">,
+	): Promise<void> {
+		const detachedManagerId = crypto.randomUUID();
 		const subtree = [
 			win,
-			...this.getRenderDescendants(win.winId),
+			...this.getDescendants(win.winId),
 		];
+
+		// const subtree = [
+		// 	win,
+		// 	...this.getDescendants(win.winId).filter(
+		// 		(node) => node.wManagerId === this.wManagerId,
+		// 	),
+		// ];
+
 		const descriptors = subtree.map(
 			(node): ExternalWindowDescriptor => ({
-				wManagerId: detachedManagerId,
+				// Behåll ghostens gamla wManagerId om den redan var detachad!
+				wManagerId: node.wManagerId === this.wManagerId ? detachedManagerId : node.wManagerId,
 
 				winId: node.winId,
 				title: node.title,
@@ -552,7 +604,7 @@ export class WindowManager {
 
 				// props: $state.snapshot(node.props),
 				props: this.sync.getTransportProps(node),
-
+				data: node.data,
 				rect: { ...node.rect },
 				// left: node.rect.left,
 				// top: node.rect.top,
@@ -571,8 +623,14 @@ export class WindowManager {
 
 		// Ändrar till win blir "ghost" så de inte renderas i nuvarande runtime
 		// disblar det för tillfället
+		// for (const node of subtree) {
+		// 	node.wManagerId = detachedManagerId;
+		// }
+
 		for (const node of subtree) {
-			node.wManagerId = detachedManagerId;
+			if (node.wManagerId === this.wManagerId) {
+				node.wManagerId = detachedManagerId;
+			}
 		}
 	}
 
@@ -582,10 +640,13 @@ export class WindowManager {
 		if (descriptors.length === 0) return undefined;
 
 		const rootId = descriptors[0].winId;
+		const rootSourceManagerId = descriptors[0].wManagerId; // <-- Spara rotens managerId
 		let rootWin: WindowInstance | undefined;
 
 		for (const descriptor of descriptors) {
 			const isRoot = descriptor.winId === rootId;
+			const isLocalToSubtree = descriptor.wManagerId === rootSourceManagerId;
+
 			const component = await getComponentByKey(descriptor.componentKey);
 
 			this.open(component, {
@@ -599,12 +660,15 @@ export class WindowManager {
 				width: descriptor.rect.width,
 				height: descriptor.rect.height,
 				props: descriptor.props,
+				data: descriptor.data as Record<string, unknown> | undefined,
 			});
 
 			const win = this.find(descriptor.winId);
 			if (!win) continue;
 
-			win.wManagerId = this.wManagerId;
+			// Sätt bara this.wManagerId på de fönster som faktiskt hör hemma i denna flik!
+			// Ghosts behåller sitt eget wManagerId så de varken renderas eller stoppar broadcast.
+			win.wManagerId = isLocalToSubtree ? this.wManagerId : descriptor.wManagerId;
 
 			if (isRoot) {
 				rootWin = win;
@@ -773,6 +837,28 @@ export class WindowManager {
 	}
 
 	shouldBroadcast(win: WindowInstance): boolean {
+		if (!this.backend.hasRemoteRuntimes) return false;
+
+		// Om fönstret självt är ett ghost eller har ett ghost som partner -> sänd alltid!
+		const isOrHasGhost = win.wManagerId !== this.wManagerId || this.windows.some(
+			(w) =>
+				w.winId !== WINDOW_MANAGER_ROOT_ID &&
+				w.wManagerId !== this.wManagerId &&
+				this.isSameSyncTarget(win, w),
+		);
+		if (isOrHasGhost) return true;
+
+		const hasLocalPartner = this.windows.some(
+			(w) =>
+				w.winId !== WINDOW_MANAGER_ROOT_ID &&
+				w.wManagerId === this.wManagerId &&
+				this.isSameSyncTarget(win, w),
+		);
+
+		return !hasLocalPartner;
+	}
+
+	shouldBroadcast_old(win: WindowInstance): boolean {
 		// 1. Finns det ett ghost i min windowManager? -> Broadcast!
 		const hasGhost = this.windows.some(
 			(w) =>
@@ -799,7 +885,8 @@ export class WindowManager {
 			win.parentId !== WINDOW_MANAGER_ROOT_ID &&
 			!this.find(win.parentId);
 
-		return Boolean(win.isDetached || parentIsMissingLocally);
+		return parentIsMissingLocally;
+		// return Boolean(win.isDetached || parentIsMissingLocally);
 	}
 
 	async updateData<TData>(
@@ -888,6 +975,7 @@ export class WindowManager {
 			);
 
 		for (const current of targets) {
+			this.sync.suppressBroadcast(current.winId);
 			if (options.preserveReferences) {
 				reconcileObject(
 					current.props,
@@ -900,9 +988,10 @@ export class WindowManager {
 
 		if (options.publish === false) return;
 
-		for (const current of targets) {
-			this.sync.markPropsPublished(current);
-		}
+		// for (const current of targets) {
+		// 	// this.sync.markPropsPublished(current);
+		// 	this.sync.suppressBroadcast(current.winId);
+		// }
 
 		const publishedGroups = new Set<string>();
 		for (const current of targets) {
@@ -921,7 +1010,7 @@ export class WindowManager {
 
 		if (!this.shouldBroadcast(win)) return;
 		// ... resten av din befintliga kod
-		this.sync.getTransportProps(win);
+		// this.sync.getTransportProps(win);
 
 		void this.sync.send(
 			win.winId,
@@ -1337,7 +1426,7 @@ export class WindowManager {
 		const win = this.find(id);
 
 		// if (!win || win.viewPort.type === "workspace") {
-		if (!win || win.wManagerId == this.wManagerId) {
+		if (!win || win.wManagerId === this.wManagerId) {
 			return;
 		}
 
@@ -1378,7 +1467,6 @@ export class WindowManager {
 		this.windows = this.windows.filter(
 			(item) => !ids.has(item.winId),
 		);
-		this.sync.stop(win.winId);
 	}
 
 	// --------------------------------------------------

@@ -54,6 +54,8 @@ https://github.com/Pernils74/svelte_winManager/blob/nyaste/src/routes/WinGraph_B
 <!-- +page.svelte -->
 <script lang="ts">
 import { onMount } from "svelte";
+import { page } from "$app/state";
+
 import Wallpaper from "#lib/Wallpaper.svelte";
 
 import WindowHost from "#lib/WindowHost.svelte";
@@ -84,25 +86,28 @@ const wManager = initializeWindowManager({
 // const wManager = bootstrapWindowManager();
 
 onMount(() => {
-	// wManager.open(debug, {
-	// 	title: "🪟 debug",
-	// 	// Reparent this window to the window with ID 1 (Window A)
-	// 	// renderTargetWinId: "1",
-	// 	width: 700,
-	// 	height: 600,
-	// 	left: 250,
-	// 	top: 800,
-	// });
+	// Starta inte huvudappens fönster om detta är ett detachat fönster
+	if (page.url.searchParams.has("winId")) return;
 
-	// wManager.open(WindowA, {
-	// 	title: "🪟 Window A",
-	// 	winId: "Window_A",
-	// 	width: 600,
-	// 	height: 600,
-	// 	left: 10,
-	// 	top: 100,
-	// 	// titlebar: WindowATitlebar, // Inject a custom component into the titlebar space, or leave undefined for default controls
-	// });
+	wManager.open(debug, {
+		title: "🪟 debug",
+		// Reparent this window to the window with ID 1 (Window A)
+		// renderTargetWinId: "1",
+		width: 700,
+		height: 600,
+		left: 250,
+		top: 800,
+	});
+
+	wManager.open(WindowA, {
+		title: "🪟 Window A",
+		winId: "Window_A",
+		width: 600,
+		height: 600,
+		left: 10,
+		top: 100,
+		// titlebar: WindowATitlebar, // Inject a custom component into the titlebar space, or leave undefined for default controls
+	});
 
 	wManager.open(WinGraphA, {
 		title: "🪟 Window graph A",

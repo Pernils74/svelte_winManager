@@ -21,8 +21,6 @@ let {
 
 const wManager = getWindowManager();
 
-const shared = $derived((win.props as WindowBProps).shared);
-
 function updateCounter() {
 	wManager.updateProps({
 		counter: (win.props.counter as number ?? 0) + 1,
@@ -105,7 +103,7 @@ function detachToWindow() {
 
     2 vägs
 	<input type="text" 
-	bind:value={shared!.msg2}
+	bind:value={(win.props as WindowBProps).shared!.msg2}
 	placeholder="Type text..." />
 	
 	<!-- <input

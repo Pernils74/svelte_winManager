@@ -4,6 +4,8 @@ import { onMount } from "svelte";
 import { getWindowManager, type WindowInstance } from "#lib/windowManager.svelte.ts";
 import type { WindowComponentProps } from "#lib/windowManager.svelte.ts";
 
+import { getComponentKey } from "#lib/windowComponentRegistry.ts";
+
 import WindowRegistryDebug from "#lib/WindowRegistryDebug.svelte";
 
 import Window_B from "./window_B.svelte";
@@ -22,7 +24,7 @@ let message = $state("Hello from A");
 
 let win_B = $state<WindowInstance | null>(null);
 
-const shared = $state({
+let shared = $state({
 	msg2: "Hello from A shared.msg2",
 	counter: 0,
 });
@@ -42,9 +44,27 @@ function spawnReactive() {
 		},
 	});
 }
+// onMount(() => {
+// 	win.titlebar = WindowATitlebar; // Must be set in onMount
+// 	spawnReactive();
+// });
+
 onMount(() => {
-	win.titlebar = WindowATitlebar; // Must be set in onMount
-	spawnReactive();
+	win.titlebar = WindowATitlebar;
+
+	// Leta upp om Window_B redan finns i managern (t.ex. som ghost efter detach)
+	const existingB = wManager.windows.find(
+		(w) => w.parentId === winId && w.componentKey === getComponentKey(Window_B),
+	);
+
+	if (existingB) {
+		win_B = existingB;
+		if (existingB.props.shared) {
+			shared = existingB.props.shared as typeof shared;
+		}
+	} else {
+		spawnReactive();
+	}
 });
 
 // Uppdatera props i det öppnade fönstret

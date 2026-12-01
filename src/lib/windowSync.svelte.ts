@@ -4,7 +4,7 @@ import type {
 	WindowEndpoint,
 	WindowMessage,
 	WindowTransportPacket,
-} from "./windowBackend";
+} from "./windowBackend.svelte";
 
 import type { WindowId, WindowInstance, WindowManager, WindowState } from "./windowManager.svelte";
 import { createRpcTransport, WindowRpc } from "./windowRpc";
@@ -25,6 +25,18 @@ type ApplyProps = (props: Record<string, unknown>) => void;
 interface SyncSession {
 	stopEffect: () => void;
 	unsubscribe: () => void;
+}
+
+interface SessionContext {
+	win: WindowInstance;
+	readProps: ReadProps;
+	applyState: ApplyProps;
+	applyWindowStateUpdate?: (updates: Partial<WindowState>) => void;
+	applyData?: (data: unknown) => void;
+	manager?: WindowManager;
+	sourceRuntimeId: string;
+	stopped: boolean;
+	lastSnapshot: Record<string, unknown> | undefined;
 }
 
 // --------------------------------------------------
@@ -307,13 +319,15 @@ export class WindowSync {
 		string,
 		SyncSession
 	>();
-	private readonly publishedProps = new Map<string, Record<string, unknown>>();
+	// private readonly publishedProps = new Map<string, Record<string, unknown>>();
 
 	private destroyed = false;
 
 	private readonly rpcInstances = new Map<string, WindowRpc>();
 	private readonly rpcManagerIds = new Map<string, string>();
 	private readonly rpcParentIds = new Map<string, WindowId | null>();
+
+	private readonly suppressedBroadcasts = new Set<WindowId>();
 
 	private getRpc(
 		winId: string,
@@ -365,6 +379,14 @@ export class WindowSync {
 	 * Snapshot säkerställer att reaktiva proxies
 	 * inte lämnar aktuell runtime.
 	 */
+
+	suppressBroadcast(winId: WindowId): void {
+		this.suppressedBroadcasts.add(winId);
+		queueMicrotask(() => {
+			this.suppressedBroadcasts.delete(winId);
+		});
+	}
+
 	async open(
 		rootDescriptor: ExternalWindowDescriptor,
 		target: WindowTarget,
@@ -401,19 +423,288 @@ export class WindowSync {
 	// START
 	// ----------------------------------------------
 
-	/**
-	 * Startar dubbelriktad props-synkronisering.
-	 *
-	 * readProps:
-	 * Läser aktuella reaktiva props.
-	 *
-	 * applyProps:
-	 * Applicerar inkommande props.
-	 *
-	 * applyWindowStateUpdate:
-	 * Applicerar inkommande fönstergeometri/state.
-	 */
+	private handleWindowMessage(
+		context: SessionContext,
+		packet: WindowTransportPacket,
+	): void {
+		if (context.stopped || this.destroyed) return;
+
+		const { win, applyWindowStateUpdate } = context;
+
+		if (
+			packet.to.type !== "window" ||
+			packet.to.endpoint.winId !== win.winId ||
+			packet.to.endpoint.wManagerId !== win.wManagerId
+		) {
+			return;
+		}
+
+		if (isWindowStateUpdateMessage(packet.message)) {
+			try {
+				applyWindowStateUpdate?.(packet.message.updates);
+			} catch (error) {
+				console.error(
+					`[WindowSync] Kunde inte applicera fönstertillstånd för ${win.title}:`,
+					error,
+				);
+			}
+			return;
+		}
+		this.handleGroupMessage(context, packet);
+	}
+
+	private handleGroupMessage(
+		context: SessionContext,
+		packet: WindowTransportPacket,
+	): void {
+		if (context.stopped || this.destroyed) return;
+
+		const { win, applyState, applyData } = context;
+		const message = packet.message;
+
+		// 1. Hantera rådata (sync:data)
+		if (message.type === "sync:data") {
+			try {
+				applyData?.(message.data);
+			} catch (error) {
+				console.error(
+					`[WindowSync] Kunde inte applicera data för ${win.title}:`,
+					error,
+				);
+			}
+			return;
+		}
+
+		// 2. Validera att det är ett giltigt props-paket
+		if (
+			message.type !== "sync:props" ||
+			!message.props ||
+			typeof message.props !== "object" ||
+			Array.isArray(message.props)
+		) {
+			return;
+		}
+
+		// 3. Kontrollera att paketet hör till rätt grupp eller fönster (och inte kommer från oss själva)
+		if (packet.to.type === "group") {
+			if (
+				packet.to.parentId !== win.parentId ||
+				packet.to.componentKey !== win.componentKey ||
+				packet.from.wManagerId === win.wManagerId
+			) {
+				return;
+			}
+		} else if (
+			packet.to.endpoint.winId !== win.winId ||
+			packet.to.endpoint.wManagerId !== win.wManagerId
+		) {
+			return;
+		}
+
+		// 4. Återställ RPC-callbacks och applicera props
+		try {
+			const rpc = this.getRpc(
+				packet.from.winId,
+				packet.from.wManagerId,
+				packet.from.parentId,
+			);
+			const restoredProps = restoreRpcToCallbacks(message.props, rpc);
+
+			applyState(restoredProps);
+		} catch (error) {
+			console.error(
+				`[WindowSync] Kunde inte applicera props för ${win.title}:`,
+				error,
+			);
+		}
+	}
+
+	private createOutgoingEffect(context: SessionContext): () => void {
+		const { win, readProps, manager, sourceRuntimeId } = context;
+
+		return $effect.root(() => {
+			$effect(() => {
+				if (context.stopped || this.destroyed) return;
+
+				// // 0. Ett ghost-fönster (som ägs av en annan flik) ska ALDRIG sända ut på nätverket!
+				// if (manager && win.wManagerId !== manager.wManagerId) {
+				// 	return;
+				// }
+
+				// 0. Tillåt att ett ghost sänder ENDAST om dess förälder är lokal i denna flik
+				// (t.ex. Window A som muterar sitt detachade barn Window B).
+				// I huvudfliken (där även föräldern är ett ghost) stoppas alla ekon!
+
+				if (manager && win.wManagerId !== manager.wManagerId) {
+					const parent = win.parentId ? manager.find(win.parentId) : undefined;
+					const hasLocalParent = parent && parent.wManagerId === manager.wManagerId;
+					if (!hasLocalParent) {
+						return;
+					}
+				}
+
+				// 1. Läs alltid av props så att Svelte prenumererar på alla nycklar i win.props,
+				// även om shouldBroadcast() råkar vara false vid första millisekunden!
+				const currentSnapshot = readProps();
+				console.log("[Detach Sync] Effekt körs! hasRemote:", manager?.backend.hasRemoteRuntimes, currentSnapshot);
+
+				// 2. Avbryt om ändringen kom från updateProps() eller inkommande nätverkspaket
+				if (this.suppressedBroadcasts.has(win.winId)) {
+					context.lastSnapshot = currentSnapshot;
+					return;
+				}
+
+				// 3. Stanna lokalt om fönstret inte har någon extern partner att sända till
+				if (manager && !manager.shouldBroadcast(win)) {
+					return;
+				}
+
+				// 4. Skicka bara vidare om värdena faktiskt har ändrats
+				if (context.lastSnapshot && deepEqual(context.lastSnapshot, currentSnapshot)) {
+					return;
+				}
+
+				context.lastSnapshot = currentSnapshot;
+
+				const renderTargetWinId = win.renderTargetWinId ?? WINDOW_MANAGER_ROOT_ID;
+
+				const message: Extract<WindowMessage, { type: "sync:props" }> = {
+					type: "sync:props",
+					componentKey: win.componentKey,
+					renderTargetWinId,
+					props: currentSnapshot,
+				};
+
+				void this.backend
+					.sendRaw(message, {
+						from: {
+							wManagerId: sourceRuntimeId,
+							winId: win.winId,
+							parentId: win.parentId,
+						},
+						to: {
+							type: "group",
+							parentId: win.parentId,
+							componentKey: win.componentKey,
+						},
+					})
+					.catch((error) => {
+						console.error(
+							`[WindowSync] Transportfel för ${win.winId}:`,
+							error,
+						);
+					});
+			});
+		});
+	}
+
+	private createOutgoingEffect_old(context: SessionContext): () => void {
+		const { win, readProps, manager, sourceRuntimeId } = context;
+
+		return $effect.root(() => {
+			$effect(() => {
+				if (context.stopped || this.destroyed) return;
+
+				// 1. Avbryt om ändringen kom från updateProps() eller inkommande nätverkspaket
+				if (this.suppressedBroadcasts.has(win.winId)) return;
+
+				// 2. Stanna lokalt om fönstret inte har någon extern partner att sända till
+				if (manager && !manager.shouldBroadcast(win)) {
+					return;
+				}
+
+				// 3. Läs av props och bygg transport-snapshot (registrerar Sveltes reaktiva spårning)
+				const currentSnapshot = readProps();
+
+				// 4. Skicka bara vidare om värdena faktiskt har ändrats
+				if (context.lastSnapshot && deepEqual(context.lastSnapshot, currentSnapshot)) {
+					return;
+				}
+
+				context.lastSnapshot = currentSnapshot;
+
+				const renderTargetWinId = win.renderTargetWinId ?? WINDOW_MANAGER_ROOT_ID;
+
+				const message: Extract<WindowMessage, { type: "sync:props" }> = {
+					type: "sync:props",
+					componentKey: win.componentKey,
+					renderTargetWinId,
+					props: currentSnapshot,
+				};
+
+				// 5. Skicka paketet till alla i samma synkgrupp
+				void this.backend
+					.sendRaw(message, {
+						from: {
+							wManagerId: sourceRuntimeId,
+							winId: win.winId,
+							parentId: win.parentId,
+						},
+						to: {
+							type: "group",
+							parentId: win.parentId,
+							componentKey: win.componentKey,
+						},
+					})
+					.catch((error) => {
+						console.error(
+							`[WindowSync] Transportfel för ${win.winId}:`,
+							error,
+						);
+					});
+			});
+		});
+	}
+
 	start(
+		win: WindowInstance,
+		readProps: ReadProps,
+		applyState: ApplyProps,
+		applyWindowStateUpdate?: (updates: Partial<WindowState>) => void,
+		applyData?: (data: unknown) => void,
+		manager?: WindowManager,
+	): void {
+		this.assertAlive();
+		if (!win) throw new Error("WindowSync.start kräver win.");
+
+		this.stop(win.winId);
+
+		const context: SessionContext = {
+			win,
+			readProps,
+			applyState,
+			applyWindowStateUpdate,
+			applyData,
+			manager,
+			sourceRuntimeId: manager?.wManagerId ?? win.wManagerId,
+			stopped: false,
+			lastSnapshot: undefined,
+		};
+
+		const unsubscribeWindow = this.backend.onRawMessage(
+			win.winId,
+			(packet) => this.handleWindowMessage(context, packet),
+		);
+
+		const unsubscribeGroup = this.backend.onGroupMessage(
+			win.parentId,
+			win.componentKey,
+			(packet) => this.handleGroupMessage(context, packet),
+		);
+
+		const stopEffect = this.createOutgoingEffect(context);
+
+		this.sessions.set(win.winId, {
+			stopEffect,
+			unsubscribe: () => {
+				context.stopped = true;
+				unsubscribeWindow();
+				unsubscribeGroup();
+			},
+		});
+	}
+
+	start_old(
 		win: WindowInstance,
 		readProps: ReadProps,
 		applyState: ApplyProps,
@@ -648,23 +939,6 @@ export class WindowSync {
 		});
 	}
 
-	markPropsPublished(win: WindowInstance): void {
-		if (!this.sessions.has(win.winId)) return;
-
-		// const publishedSnapshot = this.prepareForTransport(
-		// 	$state.snapshot(win.props),
-		// 	win.winId,
-		// 	this.localRuntimeId,
-		// 	"props",
-		// 	win.parentId,
-		// );
-		// this.publishedProps.set(
-		// 	win.winId,
-		// 	publishedSnapshot as Record<string, unknown>,
-		// );
-		this.publishedProps.set(win.winId, this.getTransportProps(win));
-	}
-
 	startToMonitor(
 		win: WindowInstance,
 		wManager: WindowManager,
@@ -850,15 +1124,6 @@ export class WindowSync {
 	): Promise<void> {
 		this.assertAlive();
 
-		// const cleanProps = this.prepareForTransport(
-		// 	snapshot(props),
-		// 	winId,
-		// 	sourceRuntimeId,
-		// 	"props",
-		// 	parentId,
-		// );
-
-		// Ändra detta i send():
 		const cleanProps = snapshot(
 			this.prepareForTransport(
 				props,
@@ -989,12 +1254,13 @@ export class WindowSync {
 	stop(winId: string): void {
 		const session = this.sessions.get(winId);
 
-		this.publishedProps.delete(winId);
 		if (!session) return;
 
 		session.unsubscribe();
 
 		session.stopEffect();
+
+		this.cleanupRpc(winId);
 
 		this.sessions.delete(winId);
 	}

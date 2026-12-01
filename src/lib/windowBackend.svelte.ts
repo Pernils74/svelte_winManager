@@ -60,7 +60,10 @@ export type WindowMessage =
 		result?: unknown;
 		error?: string;
 	}
-	| { type: "system:close" };
+	| { type: "system:close" }
+	| { type: "system:hello" }
+	| { type: "system:ack" }
+	| { type: "system:bye" };
 
 export interface WindowEndpoint {
 	wManagerId: string;
@@ -74,7 +77,8 @@ export type WindowRecipient =
 		type: "group";
 		parentId: WindowId | null;
 		componentKey: string;
-	};
+	}
+	| { type: "broadcast" }; // <-- Ny mottagartyp för alla runtimes
 
 export interface WindowTransportOptions {
 	from: WindowEndpoint;
@@ -105,6 +109,7 @@ export interface ExternalWindowDescriptor {
 	renderTargetWinId?: WindowId | null;
 
 	props: Record<string, unknown>;
+	data?: unknown; // <-- Lägg till denna rad
 
 	subtree?: ExternalWindowDescriptor[];
 
@@ -124,6 +129,7 @@ export type RawMessageCallback = (packet: WindowTransportPacket) => void;
 export interface WindowBackend {
 	// readonly target: Exclude<WindowViewPortType, "workspace">;
 	readonly endpointId: string;
+	readonly hasRemoteRuntimes: boolean;
 
 	open(descriptor: ExternalWindowDescriptor, target: WindowTarget): Promise<void>;
 	getInitialStateFor(winId: string): ExternalWindowDescriptor[];
@@ -271,6 +277,7 @@ function isTransportPacket(
 		) {
 			return false;
 		}
+	} else if (recipient.type === "broadcast") { // Giltig broadcast-mottagare
 	} else {
 		return false;
 	}
@@ -328,6 +335,14 @@ function isTransportPacket(
 				)
 			);
 
+		case "sync:data":
+			return recipient.type === "group" && typeof message.componentKey === "string";
+
+		case "system:hello":
+		case "system:ack":
+		case "system:bye":
+			return recipient.type === "broadcast";
+
 		case "system:close":
 			return recipient.type === "window";
 
@@ -351,12 +366,42 @@ export class WindowBackendManager implements WindowBackend {
 
 	private destroyed = false;
 
+	private remoteEndpoints = $state(new Set<string>());
+
+	get hasRemoteRuntimes(): boolean {
+		return this.remoteEndpoints.size > 0;
+	}
+
 	constructor() {
 		// startar lyssnaren på broadcast channel
 		if (isTauri()) {
 			this.initializeTauriTransport(); // Lyssna på Tauri-events
+			this.announcePresence();
 		} else {
 			this.initializeBrowserTransport(); // "browser-tab" , "browser-window"
+			this.announcePresence();
+		}
+	}
+
+	private announcePresence(): void {
+		const from = {
+			wManagerId: this.endpointId,
+			winId: "system",
+			parentId: null,
+		};
+
+		void this.sendRaw(
+			{ type: "system:hello" },
+			{ from, to: { type: "broadcast" } },
+		);
+
+		if (isBrowser()) {
+			globalThis.addEventListener("pagehide", () => {
+				void this.sendRaw(
+					{ type: "system:bye" },
+					{ from, to: { type: "broadcast" } },
+				);
+			});
 		}
 	}
 
@@ -730,7 +775,7 @@ export class WindowBackendManager implements WindowBackend {
 			message,
 		};
 
-		if (this.target === "tauri-window") {
+		if (isTauri()) {
 			const modulePath = "@tauri-apps/api/event";
 			const api = await import(/* @vite-ignore */ modulePath) as TauriEventApi;
 			await api.emit(
@@ -815,7 +860,7 @@ export class WindowBackendManager implements WindowBackend {
 		}
 		callbacks.add(callback);
 
-		if (this.target === "tauri-window") {
+		if (isTauri()) {
 			void this.ensureTauriGroupListener();
 		}
 
@@ -910,7 +955,34 @@ export class WindowBackendManager implements WindowBackend {
 		if (!isTransportPacket(value)) {
 			return;
 		}
+		// 1. Ignorera paket från oss själva
+		if (value.from.wManagerId === this.endpointId) {
+			return;
+		}
+		// 2. Hantera handskakning mellan flikar/fönster
+		if (value.message.type === "system:hello") {
+			this.remoteEndpoints = new Set([...this.remoteEndpoints, value.from.wManagerId]);
+			void this.sendRaw(
+				{ type: "system:ack" },
+				{
+					from: { wManagerId: this.endpointId, winId: "system", parentId: null },
+					to: { type: "broadcast" },
+				},
+			);
+			return;
+		}
 
+		if (value.message.type === "system:ack") {
+			this.remoteEndpoints = new Set([...this.remoteEndpoints, value.from.wManagerId]);
+			return;
+		}
+
+		if (value.message.type === "system:bye") {
+			const next = new Set(this.remoteEndpoints);
+			next.delete(value.from.wManagerId);
+			this.remoteEndpoints = next;
+			return;
+		}
 		if (
 			value.message.type ===
 				"system:close" &&

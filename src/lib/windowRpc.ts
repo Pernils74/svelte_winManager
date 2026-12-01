@@ -6,7 +6,7 @@ import type {
 	WindowMessage,
 	WindowTransportOptions,
 	WindowTransportPacket,
-} from "./windowBackend";
+} from "./windowBackend.svelte";
 
 export interface RpcTransport {
 	readonly endpointId: string;
@@ -81,9 +81,7 @@ export class WindowRpc {
 
 		this.timeoutMs = options.timeoutMs ?? 10_000;
 		const managerId = options.wManagerId;
-		this.getWManagerId = typeof managerId === "function"
-			? managerId
-			: () => managerId;
+		this.getWManagerId = typeof managerId === "function" ? managerId : () => managerId;
 
 		this.unsubscribe = transport.onMessage(
 			winId,

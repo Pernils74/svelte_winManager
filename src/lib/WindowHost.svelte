@@ -248,7 +248,7 @@ function publishStandaloneStateUpdate(
 				{#if standaloneWin && !standaloneWin.isMinimized}
 					{@render renderWindow(standaloneWin)}
 				{/if}	 
-			{"}"}	 
+			<!-- {"}"}	  -->
 		{/if}
 
 		{:else}
