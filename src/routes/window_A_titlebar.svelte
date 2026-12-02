@@ -1,11 +1,10 @@
 <script lang="ts">
-import { getWindowManager } from "#lib/windowManager.svelte.ts";
-import type { WindowComponentProps } from "#lib/windowManager.svelte.ts";
+import { getWindowManager } from "#lib/svelte-winmanager/windowManager.svelte.ts";
+import type { WindowComponentProps } from "#lib/svelte-winmanager/windowManager.svelte.ts";
 
 let { win, winId, renderTargetWinId }: WindowComponentProps = $props();
 
 import WindowB from "./window_B.svelte";
-import WinGraphA from "./WinGraph_A.svelte";
 import brodcastChannelMonitor from "./BroadcastChannelMonitor.svelte";
 
 const wManager = getWindowManager();
@@ -19,14 +18,6 @@ function openWindow_B() {
 	wManager.open(WindowB, {
 		winId: "Window_B",
 		title: "🪟 Winodw B",
-		width: 700,
-		height: 600,
-	});
-}
-
-function openWinGraph_A() {
-	wManager.open(WinGraphA, {
-		title: "🪟 Winodw GraphA",
 		width: 700,
 		height: 600,
 	});
@@ -47,9 +38,7 @@ function openBroadcastChannelMonitor() {
 </script>
 
 <div class="actions">
-	<button onclick={refresh} title="Uppdatera BOM">🔄</button>
 	<button onclick={openWindow_B} title="Open Window B">Open 🪟 B </button>
-	<button onclick={openWinGraph_A} title="Open Graph Demo">  📊 Open Graph Demo	</button>
 	<button onclick={openBroadcastChannelMonitor}
 		title="Open BroadcastChannel Monitor">  📡 Open BroadcastChannel Monitor	</button>
 </div>

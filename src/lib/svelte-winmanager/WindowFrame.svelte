@@ -1,43 +1,6 @@
 <script lang="ts">
-// WindowManager
-//  ├─ state
-//  ├─ hierarchy
-//  ├─ sync
-//  └─ API
-
-// WindowBackend
-//  ├─ tab
-//  ├─ popup
-//  └─ tauri
-
-// WindowFrame
-//  ├─ drag
-//  ├─ resize
-//  ├─ snap
-//  ├─ minimize
-//  ├─ maximize
-//  └─ render
-
-// Application Components
-//  ├─ Window_A
-//  ├─ Window_B
-//  ├─ Window_C
-//  └─ egna komponenter
-
-// Theme (framtida)
-//  ├─ titlebar
-//  ├─ buttons
-//  ├─ colors
-//  └─ layout
-
-import { onDestroy, onMount, setContext, type Snippet } from "svelte";
-import { tick } from "svelte";
-
-// Längst upp bland dina övriga importer:
-import { receive, send } from "./windowTransitions";
 import html2canvas from "html2canvas";
-// import html2canvas from "https://cdn.skypack.dev/html2canvas";
-
+import { onDestroy, onMount, type Snippet } from "svelte";
 import {
 	getWindowManager,
 	MIN_HEIGHT,
@@ -45,11 +8,9 @@ import {
 	type ResizeMode,
 	WINDOW_MANAGER_ROOT_ID,
 	type WindowInstance,
-	WindowManager,
 	type WindowRect,
 } from "./windowManager.svelte";
-
-import { createRpcTransport, WindowRpc } from "./windowRpc";
+import { receive, send } from "./windowTransitions";
 
 type InteractionMode = "move" | ResizeMode;
 
@@ -63,17 +24,9 @@ let { win = $bindable(), bounds, children }: Props = $props();
 
 const wManager = getWindowManager({ parentId: win.winId });
 
-const transport = createRpcTransport(wManager.backend);
-const rpc = new WindowRpc(transport, win.winId, {
-	wManagerId: () => win.wManagerId,
-	localRuntimeId: wManager.wManagerId,
-	parentId: win.parentId,
-});
-
 let frameEl: HTMLDivElement;
-// let contentEl: HTMLDivElement;
-let contentEl = $state<HTMLElement | undefined>(undefined);
 
+// Härledda tillstånd
 let left = $derived(win.rect.left);
 let top = $derived(win.rect.top);
 let width = $derived(win.rect.width);
@@ -81,10 +34,18 @@ let height = $derived(win.rect.height);
 let transparency = $derived(win.transparency);
 let titleId = $derived(`win-title-${win.winId}`);
 
+let localMinimized = $derived(
+	wManager.windows.filter(
+		(w) => w.renderTargetWinId === win.winId && w.isMinimized,
+	),
+);
+
+const isTauriApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
 let titlebarVisible = $state(true);
 let hideTitlebarTimeout: ReturnType<typeof setTimeout> | undefined;
 
-let dragMode: InteractionMode | null = null;
+let dragMode = $state<InteractionMode | null>(null);
 let dragWinId: string | null = null;
 let dragStartX = 0;
 let dragStartY = 0;
@@ -92,7 +53,8 @@ let startLeft = 0;
 let startTop = 0;
 let startWidth = 0;
 let startHeight = 0;
-let startTransparency = 1; // 🌟 for saving transparencey width mouse move
+let startTransparency = 1;
+let reparentDrag = false;
 
 let snappedLeft: number | null = null;
 let snappedTop: number | null = null;
@@ -148,8 +110,6 @@ $effect(() => {
 });
 
 onMount(() => {
-	// Rooten har ingen WindowFrame. Alla andra fönster
-	// mäts i sin förälders innehållsyta.
 	const rect = frameEl.getBoundingClientRect();
 
 	if (win.rect.width <= 0 || win.rect.height <= 0) {
@@ -162,61 +122,8 @@ onMount(() => {
 
 onDestroy(() => {
 	clearTitlebarTimeout();
-	cleanupInteraction();
+	endInteraction();
 });
-
-function getSnapTargets(axis: "x" | "y"): number[] {
-	const targets: number[] = [];
-	const currentWidth = win.rect.width;
-	const currentHeight = win.rect.height;
-
-	if (axis === "x") {
-		targets.push(0, bounds.clientWidth - currentWidth);
-	} else {
-		targets.push(0, bounds.clientHeight - currentHeight);
-	}
-
-	const addRectTargets = (rect: WindowRect) => {
-		const right = rect.left + rect.width;
-		const bottom = rect.top + rect.height;
-
-		if (axis === "x") {
-			targets.push(
-				rect.left,
-				right,
-				right - currentWidth,
-				rect.left - currentWidth,
-			);
-		} else {
-			targets.push(
-				rect.top,
-				bottom,
-				bottom - currentHeight,
-				rect.top - currentHeight,
-			);
-		}
-	};
-
-	// Bara fönster i samma koordinatsystem deltar i dockningen.
-	for (
-		const other of wManager.getChildren(
-			win.renderTargetWinId ?? WINDOW_MANAGER_ROOT_ID,
-		)
-	) {
-		if (other.winId === win.winId || other.isMinimized) {
-			continue;
-		}
-
-		addRectTargets({
-			left: other.rect.left,
-			top: other.rect.top,
-			width: other.rect.width,
-			height: other.rect.height,
-		});
-	}
-
-	return targets;
-}
 
 function snapPosition(
 	raw: number,
@@ -241,19 +148,13 @@ function snapPosition(
 	return nearest?.target ?? raw;
 }
 
-// type InteractionMode = "move" | ResizeMode;
-
-let reparentDrag = false;
-
 function beginInteraction(event: MouseEvent, mode: InteractionMode) {
-	if (event.button !== 0) return;
-	if (win.winId === WINDOW_MANAGER_ROOT_ID) return;
+	if (event.button !== 0 || win.winId === WINDOW_MANAGER_ROOT_ID) return;
 
 	const target = event.target;
-
-	if (target instanceof Element && target.closest("button, input, select, textarea, a")) return;
-
-	// if (win.isMaximized) return;
+	if (target instanceof Element && target.closest("button, input, select, textarea, a")) {
+		return;
+	}
 
 	event.preventDefault();
 	event.stopPropagation();
@@ -267,8 +168,6 @@ function beginInteraction(event: MouseEvent, mode: InteractionMode) {
 	}
 
 	reparentDrag = event.shiftKey && mode === "move";
-
-	// wManager.focus(activeWin.winId);
 	wManager.focus(activeWin);
 
 	dragWinId = activeWin.winId;
@@ -284,9 +183,6 @@ function beginInteraction(event: MouseEvent, mode: InteractionMode) {
 	startTransparency = activeWin.transparency;
 
 	document.body.style.userSelect = "none";
-
-	window.addEventListener("mousemove", onMouseMove);
-	window.addEventListener("mouseup", handleMouseUp);
 }
 
 function findDropParent(
@@ -295,8 +191,6 @@ function findDropParent(
 	draggedId: string,
 ): string {
 	const elements = document.elementsFromPoint(clientX, clientY);
-
-	// Hämta alla barn/underfönster till det dragna fönstret (de är ogiltiga mål)
 	const descendants = new Set(
 		wManager.getDescendants(draggedId).map((child) => child.winId),
 	);
@@ -305,44 +199,26 @@ function findDropParent(
 		const frame = element.closest<HTMLElement>("[data-window-id]");
 		const targetId = frame?.dataset.windowId;
 
-		// 1. Om elementet inte tillhör något fönster, hoppa över
-		if (!targetId) continue;
-
-		// 2. Om fönstret vi hittade är det egna dragna fönstret, hoppa över
-		if (targetId === draggedId) continue;
-
-		// 3. Om fönstret är Root Workspace, hoppa över (vi vill hitta specifika fönster först)
-		if (targetId === WINDOW_MANAGER_ROOT_ID) continue;
-
-		// 4. Om fönstret är ett barn till fönstret vi drar, hoppa över (förhindra cykliska träd)
+		if (!targetId || targetId === draggedId || targetId === WINDOW_MANAGER_ROOT_ID) {
+			continue;
+		}
 		if (descendants.has(targetId)) continue;
 
-		// Eftersom elementsFromPoint är sorterad efter visuellt lager (z-index),
-		// så är det FÖRSTA fönstret vi träffar här garanterat det som ligger överst!
 		return targetId;
 	}
 
-	// Om vi letade igenom alla element och bara hittade bakgrunden/wallpaper,
-	// så släpper vi fönstret på skrivbordsroten.
 	return WINDOW_MANAGER_ROOT_ID;
 }
-
-// WindowFrame.svelte -> handleMouseUp
 
 function handleMouseUp(event: MouseEvent) {
 	const id = dragWinId;
 
 	try {
 		if (reparentDrag && id) {
-			// 1. Hitta vilket fönster (eller root) som ligger under muspekaren [1.10]
 			const targetId = findDropParent(event.clientX, event.clientY, id);
-
-			// 2. Hämta fönstrets exakta position på skärmen precis när vi släpper musen [1.10]
 			const rect = frameEl?.getBoundingClientRect();
-			// console.log("frame  ", reparentDrag, wManager.find(targetId)?.title);
+
 			if (rect) {
-				// 3. Vi skickar ALLTID med skärmkoordinaterna!
-				// Managern tar hand om att räkna om dem rätt oavsett drop-mål.
 				wManager.reparent(id, targetId, {
 					left: rect.left,
 					top: rect.top,
@@ -353,14 +229,14 @@ function handleMouseUp(event: MouseEvent) {
 		}
 	} finally {
 		reparentDrag = false;
-		endInteraction(); // [1.10]
+		endInteraction();
 	}
 }
 
 function onMouseMove(event: MouseEvent) {
 	if (!dragMode || !dragWinId) return;
 
-	const activeWin = win;
+	const activeWin = wManager.find(dragWinId);
 	if (!activeWin) return;
 
 	const dx = event.clientX - dragStartX;
@@ -378,28 +254,14 @@ function onMouseMove(event: MouseEvent) {
 		const rawTop = startTop + dy;
 
 		if (reparentDrag) {
-			// Shift + drag: fri position utanför bounds.
-			// Ingen snapping mot bounds eller andra fönster.
 			nextLeft = rawLeft;
 			nextTop = rawTop;
-
 			snappedLeft = null;
 			snappedTop = null;
 		} else {
-			// Vanlig drag: behåll befintlig snapping.
-			const snapX = (
-				targets: number[],
-				raw: number,
-				previous: number | null,
-			) => snapPosition(raw, targets, previous);
-
 			const children = wManager
 				.getChildren(activeWin.renderTargetWinId ?? WINDOW_MANAGER_ROOT_ID)
-				.filter(
-					(other) =>
-						other.winId !== activeWin.winId &&
-						!other.isMinimized,
-				);
+				.filter((other) => other.winId !== activeWin.winId && !other.isMinimized);
 
 			const xTargets = [
 				0,
@@ -423,27 +285,19 @@ function onMouseMove(event: MouseEvent) {
 				]),
 			];
 
-			nextLeft = snapX(xTargets, rawLeft, snappedLeft);
-			nextTop = snapX(yTargets, rawTop, snappedTop);
+			nextLeft = snapPosition(rawLeft, xTargets, snappedLeft);
+			nextTop = snapPosition(rawTop, yTargets, snappedTop);
 
 			snappedLeft = nextLeft !== rawLeft ? nextLeft : null;
 			snappedTop = nextTop !== rawTop ? nextTop : null;
 		}
 	} else {
-		// Resize: behåll befintlig logik.
-		if (dragMode.includes("right")) {
-			nextWidth = startWidth + dx;
-		}
-
+		if (dragMode.includes("right")) nextWidth = startWidth + dx;
 		if (dragMode.includes("left")) {
 			nextWidth = startWidth - dx;
 			nextLeft = startLeft + dx;
 		}
-
-		if (dragMode.includes("bottom")) {
-			nextHeight = startHeight + dy;
-		}
-
+		if (dragMode.includes("bottom")) nextHeight = startHeight + dy;
 		if (dragMode.includes("top")) {
 			nextHeight = startHeight - dy;
 			nextTop = startTop + dy;
@@ -452,20 +306,13 @@ function onMouseMove(event: MouseEvent) {
 		nextWidth = clamp(nextWidth, MIN_WIDTH, boundsWidth);
 		nextHeight = clamp(nextHeight, MIN_HEIGHT, boundsHeight);
 
-		if (dragMode.includes("left")) {
-			nextLeft = startLeft + startWidth - nextWidth;
-		}
-
-		if (dragMode.includes("top")) {
-			nextTop = startTop + startHeight - nextHeight;
-		}
+		if (dragMode.includes("left")) nextLeft = startLeft + startWidth - nextWidth;
+		if (dragMode.includes("top")) nextTop = startTop + startHeight - nextHeight;
 	}
-	// Clamp endast vid vanlig dragning och resize.
-	// Shift + drag får röra sig fritt utanför bounds.
+
 	if (dragMode !== "move" || !reparentDrag) {
 		nextWidth = Math.min(nextWidth, boundsWidth);
 		nextHeight = Math.min(nextHeight, boundsHeight);
-
 		nextLeft = clamp(nextLeft, 0, boundsWidth - nextWidth);
 		nextTop = clamp(nextTop, 0, boundsHeight - nextHeight);
 	}
@@ -478,7 +325,6 @@ function onMouseMove(event: MouseEvent) {
 	};
 
 	if (dragMode === "move") {
-		// wManager.update(activeWin.winId, nextRect);
 		wManager.updateState(activeWin.winId, { ...nextRect, transparency: 0.65 });
 	} else {
 		const resizedRect = wManager.resizeDockedWindow(
@@ -496,14 +342,7 @@ function onMouseMove(event: MouseEvent) {
 	}
 }
 
-function cleanupInteraction() {
-	window.removeEventListener("mousemove", onMouseMove);
-	window.removeEventListener("mouseup", handleMouseUp);
-	document.body.style.userSelect = "";
-}
-
 function endInteraction() {
-	// 🌟 ÅTERSTÄLL TRANSPARENSEN HÄR:
 	if (dragWinId) {
 		wManager.updateState(dragWinId, { transparency: startTransparency });
 	}
@@ -511,21 +350,7 @@ function endInteraction() {
 	dragWinId = null;
 	snappedLeft = null;
 	snappedTop = null;
-	cleanupInteraction();
-}
-
-function interaction(node: HTMLElement, mode: InteractionMode) {
-	const handleMouseDown = (event: MouseEvent) => {
-		beginInteraction(event, mode);
-	};
-
-	node.addEventListener("mousedown", handleMouseDown);
-
-	return {
-		destroy() {
-			node.removeEventListener("mousedown", handleMouseDown);
-		},
-	};
+	document.body.style.userSelect = "";
 }
 
 function toggleMaximize() {
@@ -542,11 +367,7 @@ function changeTransparency(event: WheelEvent) {
 	const delta = event.deltaY < 0 ? 0.05 : -0.05;
 
 	wManager.updateState(win.winId, {
-		transparency: clamp(
-			Number((win.transparency + delta).toFixed(2)),
-			0.2,
-			1,
-		),
+		transparency: clamp(Number((win.transparency + delta).toFixed(2)), 0.2, 1),
 	});
 }
 
@@ -556,14 +377,11 @@ async function minimize() {
 	endInteraction();
 
 	try {
-		// Ta bilden innan fönstret döljs.
 		const canvas = await html2canvas(frameEl, {
 			backgroundColor: "#ffffff",
 			scale: 0.5,
 			logging: false,
 			useCORS: true,
-
-			// Ta inte med resize-handtagen i miniatyren.
 			ignoreElements: (element: Element) => element.classList.contains("resize-handle"),
 		});
 
@@ -573,8 +391,6 @@ async function minimize() {
 		wManager.setThumbnail(win, null);
 	}
 
-	// Minimera först när bildtagningen är färdig.
-	// wManager.minimize(win.winId);
 	wManager.minimize(win);
 }
 
@@ -582,27 +398,12 @@ function close() {
 	endInteraction();
 	wManager.closeWin(win);
 }
-
-// Spara fönstrets lokala innehållsyta till managern så dess barn kan hitta den!
-// OBS ta inte bort den för då kraschar reparent
-$effect(() => {
-	if (contentEl) {
-		wManager.setBoundingEl(win.winId, contentEl);
-	}
-});
-
-// för tillfällig debugg
-// $effect(() => {
-// 	const props = $state.snapshot(win.props);
-// 	// console.log(
-// 	// 	`[OBSERVE] ${win.winId}`,
-// 	// 	structuredClone(props),
-// 	// );
-
-// 	// wManager.debugBroadcast(win.winId, props);
-// });
 </script>
 
+<svelte:window
+	onmousemove={dragMode ? onMouseMove : undefined}
+	onmouseup={dragMode ? handleMouseUp : undefined}
+/>
 <div
 	bind:this={frameEl}
 	class="window-frame"
@@ -623,129 +424,111 @@ $effect(() => {
 	aria-labelledby={titleId}
 	aria-modal="false"
 >
+	{#if win.isMaximized && !titlebarVisible}
+		<div
+			class="titlebar-hover-trigger"
+			onmouseenter={showTitlebar}
+			role="presentation"
+		></div>
+	{/if}
 
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		class="titlebar"
+		class:is-hidden={win.isMaximized && !titlebarVisible}
+		onmousedown={(e) => beginInteraction(e, "move")}
+		onmouseenter={showTitlebar}
+		onmouseleave={scheduleHideTitlebar}
+		ondblclick={toggleMaximize}
+	>
+		<strong id={titleId}>{win.title}</strong>
 
+		{#if win.showButtons}
+			{#if win.titlebar}
+				{@const Titlebar = win.titlebar}
+				<Titlebar {win} winId={win.winId}  renderTargetWinId={win.renderTargetWinId} />
+			{/if}
 
-  {#if win.isMaximized && !titlebarVisible}
-  <div 
-    class="titlebar-hover-trigger" 
-    onmouseenter={showTitlebar}
-    role="presentation"
-  ></div>
-  {/if}
+			<div class="controls">
+				{#if isTauriApp}
+					<button
+						type="button"
+						title="Detach to desktop window"
+						aria-label="Detach to desktop window"
+						onclick={() => wManager.detachWindow(win, "tauri-window")}
+					>⛓️‍💥</button>
+				{:else}
+					<button
+						type="button"
+						title="Detach to browser window"
+						aria-label="Detach to browser window"
+						onclick={() => wManager.detachWindow(win, "browser-window")}
+					>⛓️‍💥</button>
+				{/if}
+			
+				<button
+					type="button"
+					title="Maximize / Restore"
+					aria-label="Maximize or restore window"
+					onclick={toggleMaximize}
+				>🗖</button>
 
-  
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="titlebar"
-    class:is-hidden={win.isMaximized && !titlebarVisible}
-    
-    use:interaction={"move"}
-    onmouseenter={showTitlebar}
-    onmouseleave={scheduleHideTitlebar}
-    ondblclick={toggleMaximize}
+				<button
+					type="button"
+					title="Minimize"
+					aria-label="Minimize window"
+					onclick={minimize}
+				>🗕</button>
 
-    // ondragstart={handleTitleDragStart}
-    // ondragover={handleTitleDragOver}
-    // ondrop={handleTitleDrop}
-  >
-    <strong id={titleId}>{win.title}</strong>
+				<button
+					type="button"
+					title="Close"
+					aria-label="Close window"
+					onclick={close}
+				>❌</button>
+			</div>
 
-    {#if win.showButtons}
-      {#if win.titlebar}
-        {@const Titlebar = win.titlebar}
-        <Titlebar win={win} winId={win.winId} renderTargetWinId={win.renderTargetWinId} />
-      {/if}
+		{/if}
+	</div>
 
-      <div class="controls">
+	<div class="content" {@attach (el) => wManager.setBoundingEl(win.winId, el)}>
+		{@render children()}
+	</div>
 
-      <!-- Visa bara Tauri-knappen om vi faktiskt kör i en Tauri-app -->
-      {#if typeof window !== "undefined" && "__TAURI_INTERNALS__" in window}
-        <button 
-          type="button" 
-          title="Frikoppla till skrivbordsfönster" 
-          onclick={() => wManager.detachWindow(win, "tauri-window")}>
-          🗔
-        </button>
-      {:else}
-        <button 
-          type="button" 
-          title="Frikoppla till ny webbfönster" 
-          onclick={() => wManager.detachWindow(win, "browser-window")}>
-          🗗🪟
-        </button>
-      {/if}
- 
-        <button
-          type="button"
-          title="Maximera/återställ"
-          aria-label="Maximera eller återställ fönster"
-          onclick={toggleMaximize}
-        >🗖</button>
+	{#if localMinimized.length > 0}
+		<footer class="local-taskbar">
+			{#each localMinimized as subWin (subWin.winId)}
+				<div class="task-item">
+					<button
+						type="button"
+						class="task-btn"
+						onclick={() => wManager.restore(subWin)}
+					>
+						<span class="task-icon">◫</span>
+						<span class="task-title">{subWin.title}</span>
+					</button>
 
-        <button
-          type="button"
-          title="Minimera"
-          aria-label="Minimera fönster"
-          onclick={minimize}
-        >🗕</button>
+					<div class="thumbnail-popup">
+						<div class="thumbnail-heading">{subWin.title}</div>
+						{#if subWin.thumbnail}
+							<img class="thumbnail-image" src={subWin.thumbnail} alt="" />
+						{:else}
+							<div class="thumbnail-placeholder">Förhandsvisning saknas</div>
+						{/if}
+					</div>
+				</div>
+			{/each}
+		</footer>
+	{/if}
 
-        <button
-          type="button"
-          title="Stäng"
-          aria-label="Stäng fönster"
-          onclick={close}
-        >❌</button>
-      </div>
-    {/if}
-  </div>
-
-
-
-  <div class="content" bind:this={contentEl}>
-
-	{@render children()}     
-</div>
-
-
-  <!-- 🌟 VARJE FÖNSTERS EGNA LOKALA TASKBAR 🌟 -->
-  {#if wManager.windows.some(w => w.renderTargetWinId === win.winId && w.isMinimized)}
-    {@const localMinimized = wManager.windows.filter(w => w.renderTargetWinId === win.winId && w.isMinimized)}
-    <footer class="local-taskbar">
-      {#each localMinimized as subWin (subWin.winId)}
-        <div class="task-item">
-          <button
-            type="button"
-            class="task-btn"
-            // onclick={() => wManager.restore(subWin.winId)}
-            onclick={() => wManager.restore(subWin)}
-          >
-            <span class="task-icon">◫</span>
-            <span class="task-title">{subWin.title}</span>
-          </button>
-          
-          <!-- Miniatyr-popup vid hover -->
-          <div class="thumbnail-popup">
-            <div class="thumbnail-heading">{subWin.title}</div>
-            {#if subWin.thumbnail}
-              <img class="thumbnail-image" src={subWin.thumbnail} alt="" />
-            {:else}
-              <div class="thumbnail-placeholder">Förhandsvisning saknas</div>
-            {/if}
-          </div>
-        </div>
-      {/each}
-    </footer>
-  {/if}
-
-  {#each resizeHandles as handle (handle)}
-    <div
-	class="resize-handle {handle}"
-	use:interaction={handle}
-	role="presentation"
-	aria-hidden="true"
-></div>
-  {/each}
+	{#each resizeHandles as handle (handle)}
+		<div
+			class="resize-handle {handle}"
+			onmousedown={(e) => beginInteraction(e, handle)}
+			role="presentation"
+			aria-hidden="true"
+		></div>
+	{/each}
 </div>
 
 <style>
@@ -762,46 +545,27 @@ $effect(() => {
 	flex-direction: column;
 	min-width: 0;
 	min-height: 0;
-	/* background: white; */
 	border-radius: 6px;
 	box-shadow: 2px 4px 14px rgb(0 0 0 / 15%);
-	/* overflow: hidden; */
 	overflow: visible;
 }
 
-/* .component-host {
-	position: absolute;
-	inset: 0;
-}
-
-.component-host > * {
-	width: 100%;
-	height: 100%;
-} */
-
 .content {
 	position: relative;
-	/* flex: 1 1 auto; */
 	flex: 1 1 0%;
-
 	min-width: 0;
 	min-height: 0;
-	/* width: 100%;
-	height: 100%; */
-	/* overflow: auto; */
 	overflow: hidden;
-
 	isolation: isolate;
 }
 
-/* 🟢 NY STIL FÖR ATT FÅNGA HOVER VID SKÄRMKANTEN */
 .titlebar-hover-trigger {
 	position: absolute;
 	top: 0;
 	left: 0;
 	right: 0;
-	height: 5px; /* Tjockleken på ytan som reagerar längst upp */
-	z-index: 9999; /* Måste ligga absolut högst upp för att inte täckas av innehållet */
+	height: 5px;
+	z-index: 9999;
 	background: transparent;
 	pointer-events: auto;
 }
@@ -841,42 +605,35 @@ $effect(() => {
 	z-index: 10;
 }
 
-/* Behåll miniatyren kopplad till respektive knapp */
 .local-taskbar .task-item {
 	position: relative;
 	display: inline-flex;
 	align-items: center;
 }
 
-/* Dölj miniatyren som standard */
 .local-taskbar .thumbnail-popup {
 	position: absolute;
 	left: 50%;
 	bottom: calc(100% + 8px);
 	transform: translateX(-50%) translateY(8px);
-
 	width: 260px;
 	max-width: min(260px, 80vw);
 	padding: 10px;
-
 	background: #ffffff;
 	color: #222222;
 	border: 1px solid #b8c4d4;
 	border-radius: 8px;
 	box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
-
 	z-index: 10000;
 	opacity: 0;
 	visibility: hidden;
 	pointer-events: none;
-
 	transition:
 		opacity 160ms ease,
 		transform 160ms ease,
 		visibility 160ms ease;
 }
 
-/* Visa miniatyren vid hover eller tangentbordsfokus */
 .local-taskbar .task-item:hover .thumbnail-popup,
 .local-taskbar .task-item:focus-within .thumbnail-popup {
 	opacity: 1;
@@ -908,8 +665,6 @@ $effect(() => {
 	color: #666666;
 	font-size: 12px;
 }
-
-/* Återanvänd dina snygga .task-item, .task-btn och .thumbnail-popup stilar här */
 
 .controls {
 	display: flex;

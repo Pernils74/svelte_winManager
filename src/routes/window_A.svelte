@@ -1,9 +1,9 @@
+<!-- window_A.svelte -->
 <script lang="ts">
 import { onMount } from "svelte";
-import Wallpaper from "#lib/Wallpaper.svelte";
-import type { WindowComponentProps } from "#lib/windowManager.svelte.ts";
-import { getWindowManager } from "#lib/windowManager.svelte.ts";
-import WindowRegistryDebug from "#lib/WindowRegistryDebug.svelte";
+import type { WindowComponentProps } from "#lib/svelte-winmanager/windowManager.svelte.ts";
+import { getWindowManager } from "#lib/svelte-winmanager/windowManager.svelte.ts";
+import WindowRegistryDebug from "#lib/svelte-winmanager/WindowRegistryDebug.svelte";
 import { windowABContract } from "./windowABContract.ts";
 import Window_B from "./window_B.svelte";
 import WindowATitlebar from "./window_A_titlebar.svelte";
@@ -45,8 +45,6 @@ onMount(() => {
 	};
 });
 </script>
-
-<Wallpaper word="Window A" />
 
 <div class="window-container">
 	<h3>Window A</h3>

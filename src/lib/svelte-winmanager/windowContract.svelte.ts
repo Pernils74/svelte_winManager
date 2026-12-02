@@ -11,19 +11,33 @@ export interface WindowContract<TData, TActions extends ActionMap> {
 /**
  * Definierar ett typat kontrakt med eget namespace för data och RPC-actions.
  */
-export function defineWindowContract<TData, TActions extends ActionMap>(
+
+export function defineWindowContract<TData, TActions extends ActionMap = {}>(
 	namespace: string,
 	definition: {
 		data: TData;
-		actions?: TActions;
 	},
 ): WindowContract<TData, TActions> {
 	return {
 		namespace,
 		initialData: definition.data,
-		actions: (definition.actions ?? {}) as TActions,
+		actions: {} as TActions,
 	};
 }
+
+// export function defineWindowContract<TData, TActions extends ActionMap>(
+// 	namespace: string,
+// 	definition: {
+// 		data: TData;
+// 		actions?: TActions;
+// 	},
+// ): WindowContract<TData, TActions> {
+// 	return {
+// 		namespace,
+// 		initialData: definition.data,
+// 		actions: (definition.actions ?? {}) as TActions,
+// 	};
+// }
 
 /**
  * Skapar en typad brygga ovanpå WindowManager för ett specifikt kontrakt.

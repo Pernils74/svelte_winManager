@@ -1,27 +1,19 @@
-<!-- WinGraph_A.svelte -->
 <script lang="ts">
-import { getWindowManager, type WindowComponentProps, type WindowInstance } from "#lib/windowManager.svelte.ts";
-import { onDestroy } from "svelte";
+import { getWindowManager, type WindowComponentProps } from "#lib/svelte-winmanager/windowManager.svelte.ts";
+import { onDestroy, onMount } from "svelte";
+import { winGraphContract } from "./winGraphContract.ts";
 import WinGraph_B from "./WinGraph_B.svelte";
-import GraphView, { type PointCloud } from "./WinGraphView.svelte";
-
-import WinGraphDebug from "./WinGraphDebug.svelte";
+import GraphView, { type PointCloud, type RenderStats } from "./WinGraphView.svelte";
 
 const wManager = getWindowManager();
-let { renderTargetWinId }: WindowComponentProps = $props();
+const stream = wManager.useContract(winGraphContract);
 
-type WinGraphBProps = {
-	pointsPerBatch: number;
-	updateMs: number;
-	cloud: PointCloud | null;
-	onSetBatch?: (newBatch: number) => void;
-};
+let { renderTargetWinId }: WindowComponentProps = $props();
 
 let pointsPerBatch = $state(5000);
 let updateMs = $state(50);
 let isRunning = $state(false);
-let cloud = $state.raw<PointCloud | null>(null);
-let graphWin = $state<WindowInstance<WinGraphBProps> | null>(null);
+let stats = $state<RenderStats>({ fps: 0, renderMs: 0 });
 
 function generatePointCloud(count: number): PointCloud {
 	const x = new Float32Array(count);
@@ -39,14 +31,17 @@ function generatePointCloud(count: number): PointCloud {
 	return { count, x, y, z };
 }
 
-// Callback som anropas från WinGraph_B (även när WinGraph_B är detachad!)
-function setPointsPerBatch(newBatch: number) {
-	const clamped = Math.max(100, Math.min(Math.round(newBatch), 100000));
-	pointsPerBatch = clamped;
-	if (graphWin) {
-		graphWin.props.pointsPerBatch = clamped;
-	}
-}
+onMount(() => {
+	// Tar emot anrop från WinGraph_B (körs direkt i minnet lokalt och via RPC vid detach)
+	return stream.handle("setPointsPerBatch", async (newBatch) => {
+		const clamped = Math.max(100, Math.min(Math.round(newBatch), 200000));
+		pointsPerBatch = clamped;
+		stream.data = {
+			...stream.data,
+			pointsPerBatch: clamped,
+		};
+	});
+});
 
 async function start() {
 	if (isRunning) return;
@@ -55,18 +50,11 @@ async function start() {
 	while (isRunning) {
 		const nextCloud = generatePointCloud(pointsPerBatch);
 
-		cloud = nextCloud;
-
-		// den segare reaktiv prop metoden
-		if (graphWin) {
-			graphWin.props.cloud = nextCloud;
-		}
-
-		if (graphWin) {
-			await wManager.updateData(graphWin, nextCloud);
-		}
-
-		// Ge webbläsaren andrum mellan varje batch
+		stream.data = {
+			cloud: nextCloud,
+			pointsPerBatch,
+			updateMs,
+		};
 		await new Promise((r) => setTimeout(r, updateMs));
 	}
 }
@@ -78,86 +66,42 @@ function stop() {
 onDestroy(stop);
 
 function openGraph() {
-	graphWin = wManager.open<WinGraphBProps>(WinGraph_B, {
-		winId: "MyCustomId",
+	wManager.open(WinGraph_B, {
 		title: "📈 Plotly 3D Stream",
 		width: 800,
 		height: 550,
 		left: 420,
 		top: 40,
-		props: {
-			pointsPerBatch,
-			updateMs,
-			cloud: null,
-			onSetBatch: setPointsPerBatch,
-		},
-		// data: null,
-	});
-}
-
-function openDebug() {
-	wManager.open(WinGraphDebug, {
-		title: "🐞 Graph Debug",
-		width: 400,
-		height: 300,
-		left: 30,
-		top: 10,
-		props: {
-			points: [],
-			pointsPerBatch: pointsPerBatch,
-			updateMs: updateMs,
-		},
 	});
 }
 </script>
+
 <div class="window-container">
-	<h4>📡 Live Data Stream</h4>
-	<p>Parent:	<strong>{renderTargetWinId ?? "root"}</strong></p>
+	<div class="controls-panel">
+		<h4>📡 Live Data Stream</h4>
+		<p>Parent: <strong>{renderTargetWinId ?? "root"}</strong></p>
 
-	<label>
-	Points per Batch
-	<input
-		type="number"
-		min="1"
-		bind:value={pointsPerBatch}
-	/>
-	<!-- Points generated: <strong>{points.length}</strong> -->
-	</label>
+		<div class="inputs">
+			<label>
+				Points per Batch
+				<input type="number" min="1" bind:value={pointsPerBatch} />
+			</label>
 
-	<label>
-	Update interval (ms)
-	<input
-		type="number"
-		min="1"
-		bind:value={updateMs}
-	/>
-	</label>
+			<label>
+				Update interval (ms)
+				<input type="number" min="1" bind:value={updateMs} />
+			</label>
+		</div>
 
-	<div></div>
-
-	<div class="buttons">
-		<button onclick={start}>
-			▶ Start
-		</button>
-
-		<button onclick={stop}>
-			⏹ Stop
-		</button>
-
-		<button onclick={openGraph}>
-			📈 Open Graph Window
-		</button>
-
-		<button onclick={openDebug}>
-			🐞 Open Debug Window
-		</button>
+		<div class="buttons">
+			<button onclick={start} disabled={isRunning}>▶ Start</button>
+			<button onclick={stop} disabled={!isRunning}>⏹ Stop</button>
+			<button onclick={openGraph}>📈 Open Graph Window</button>
+		</div>
 	</div>
 
 	<div class="graph-host">
-		<!-- <GraphView
-			// config={config}
-			cloud={cloud}
-		/> -->
+		<GraphView cloud={stream.data.cloud} bind:stats />
 	</div>
 </div>
 
@@ -165,22 +109,40 @@ function openDebug() {
 .window-container {
 	display: flex;
 	flex-direction: column;
-	gap: 1rem;
-
+	gap: 0.75rem;
 	width: 100%;
 	height: 100%;
-
 	padding: 1rem;
 	background: antiquewhite;
+	overflow: hidden;
+}
+
+.controls-panel {
+	flex: 0 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+}
+
+.inputs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1rem;
 }
 
 .buttons {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 0.5rem;
 }
 
 .graph-host {
-	flex: 1;
+	flex: 1 1 0%;
 	min-height: 200px;
+	width: 100%;
+	border: 1px solid #d6c7b2;
+	border-radius: 4px;
+	overflow: hidden;
+	background: white;
 }
 </style>

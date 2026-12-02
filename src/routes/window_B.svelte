@@ -1,9 +1,11 @@
+<!-- window_B.svelte -->
 <script lang="ts">
-import type { WindowComponentProps } from "#lib/windowManager.svelte.ts";
-import { getWindowManager } from "#lib/windowManager.svelte.ts";
+import { onMount } from "svelte";
+import type { WindowComponentProps } from "#lib/svelte-winmanager/windowManager.svelte.ts";
+import { getWindowManager } from "#lib/svelte-winmanager/windowManager.svelte.ts";
 import { windowABContract } from "./windowABContract.ts";
 
-export interface WindowBLocalProps {
+interface WindowBLocalProps {
 	localNote?: string;
 }
 
@@ -16,8 +18,10 @@ let {
 const wManager = getWindowManager();
 const store = wManager.useContract(windowABContract);
 
-// Initiera lokalt UI-state per MDI-fönster (klonas vid duplicering, isolerat per fönster)
-win.props.localNote ??= "Egen anteckning för detta fönster";
+onMount(() => {
+	// Initiera lokalt UI-state per MDI-fönster (klonas vid duplicering, isolerat per fönster)
+	win.props.localNote ??= "Egen anteckning för detta fönster";
+});
 
 async function handleIncrement() {
 	await store.actions.incrementCounter();
@@ -52,6 +56,16 @@ async function handleIncrement() {
 			}}
 			placeholder="Type text..."
 		/>
+		<!-- <input
+			type="text"
+			bind:value={
+				() => store.data.sharedMsg,
+				(v) => (store.data = { ...store.data, sharedMsg: v })
+			}
+			placeholder="Type text..."
+		/> -->
+
+
 	</label>
 
 	<label>

@@ -1,8 +1,8 @@
 
 <script lang="ts">
-import { getWindowManager } from "#lib/windowManager.svelte.ts";
+import { getWindowManager } from "#lib/svelte-winmanager/windowManager.svelte.ts";
 
-import { getComponentKey } from "#lib/windowComponentRegistry.ts";
+import { getComponentKey } from "#lib/svelte-winmanager/windowComponentRegistry.ts";
 
 const wManager = getWindowManager();
 

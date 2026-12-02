@@ -3,7 +3,7 @@ import type {
 	WindowBackend,
 	WindowMessage,
 	WindowTransportPacket,
-} from "./windowBackend.svelte";
+} from "./svelte_winmanager/windowBackend.svelte";
 import type { WindowId, WindowInstance, WindowManager, WindowState } from "./windowManager.svelte";
 
 // --------------------------------------------------

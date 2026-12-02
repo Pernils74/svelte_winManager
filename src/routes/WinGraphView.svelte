@@ -1,6 +1,6 @@
 <script lang="ts">
 import { onMount } from "svelte";
-import type { WindowComponentProps } from "#lib/windowManager.svelte.ts";
+import type { WindowComponentProps } from "#lib/svelte-winmanager/windowManager.svelte.ts";
 
 export type Point3D = {
 	x: number;
@@ -36,13 +36,11 @@ interface Props extends Partial<WindowComponentProps> {
 let {
 	points,
 	cloud,
-	nextCloud,
+
 	config,
 	stats = $bindable({ fps: 0, renderMs: 0 }),
 	onRenderMs,
 }: Props = $props();
-
-$inspect(nextCloud);
 
 let fps = $state(0);
 let renderMs = $state(0);

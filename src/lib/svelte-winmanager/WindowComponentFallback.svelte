@@ -1,6 +1,6 @@
 <script lang="ts">
-import { getWindowManager } from "#lib/windowManager.svelte.ts";
-import { getAllRegisteredKeys } from "#lib/windowComponentRegistry.ts";
+import { getWindowManager } from "./windowManager.svelte.ts";
+import { getAllRegisteredKeys } from "./windowComponentRegistry.ts";
 
 let {
 	componentKey = "Unknown",

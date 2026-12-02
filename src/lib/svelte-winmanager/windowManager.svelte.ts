@@ -7,7 +7,7 @@ import {
 } from "./windowBackend.svelte.ts";
 import { getComponentByKey, getComponentKey, registerComponents } from "./windowComponentRegistry.ts";
 import { type ActionMap, bindContract, type WindowContract } from "./windowContract.svelte.ts";
-import { createRpcTransport, WindowRpc } from "./windowRpc";
+import { createRpcTransport, WindowRpc } from "./windowRpc.ts";
 import { WindowSync } from "./windowSync.svelte.ts";
 
 export const WINDOW_MANAGER_ROOT_ID = "wm_root";
@@ -46,7 +46,12 @@ export type ResizeMode =
 	| "bottom-left"
 	| "bottom-right";
 
-export type WindowTiltlebarComponent = Component<WindowComponentProps<any>>;
+// export type WindowTiltlebarComponent = Component<WindowComponentProps<any>>;
+export type WindowTitlebarComponent<TProps extends object = any> = Component<{
+	win: WindowInstance<TProps>;
+	winId: WindowId;
+	renderTargetWinId: WindowId | null;
+}>;
 
 export interface WindowDocking {
 	left?: WindowId;
@@ -69,8 +74,19 @@ export interface WindowState extends WindowRect {
 	isFocused: boolean;
 }
 
+// export interface WindowComponentProps<
+// 	TProps extends Record<string, unknown> = Record<string, unknown>,
+// > {
+// 	win: WindowInstance<TProps>;
+// 	winId: WindowId;
+// 	parentId: WindowId;
+// 	renderTargetWinId: WindowId | null;
+// }
+
+// I windowManager.svelte.ts:
 export interface WindowComponentProps<
-	TProps extends Record<string, unknown> = Record<string, unknown>,
+	// TProps extends object = Record<string, unknown>,
+	TProps extends object = any,
 > {
 	win: WindowInstance<TProps>;
 	winId: WindowId;
@@ -79,7 +95,8 @@ export interface WindowComponentProps<
 }
 
 export interface WindowInstance<
-	TProps extends Record<string, unknown> = Record<string, unknown>,
+	// TProps extends Record<string, unknown> = Record<string, unknown>,
+	TProps extends object = any,
 	TData = unknown,
 > {
 	wManagerId: string;
@@ -97,6 +114,7 @@ export interface WindowInstance<
 	 * Lokalt UI-state per fönsterinstans (klonas vid duplicering, följer med vid detach).
 	 */
 	props: TProps & Record<string, unknown>;
+
 	data: TData;
 
 	boundingEl: HTMLElement | null;
@@ -116,11 +134,12 @@ export interface WindowInstance<
 
 	showButtons: boolean;
 	docking: WindowDocking;
-	titlebar?: WindowTiltlebarComponent;
+	titlebar?: WindowTitlebarComponent;
 }
 
 export type OpenWindowOptions<
-	TProps extends Record<string, unknown> = Record<string, unknown>,
+	// TProps extends Record<string, unknown> = Record<string, unknown>,
+	TProps extends object = any,
 	TData = unknown,
 > =
 	& Partial<
@@ -311,6 +330,7 @@ export class WindowManager {
 			const self = this;
 			let rawValue = $state.raw<T | undefined>(initialValue);
 			let hasValue = initialValue !== undefined;
+			let scheduled = false;
 
 			entry = {
 				get hasValue() {
@@ -329,7 +349,6 @@ export class WindowManager {
 				set data(newValue: T) {
 					rawValue = newValue;
 					hasValue = true;
-
 					if (self.backend.hasRemoteRuntimes) {
 						void self.backend.sendRaw(
 							{ type: "channel:update", topic, data: newValue },
@@ -341,6 +360,28 @@ export class WindowManager {
 					}
 				},
 			} as any;
+			// 	set data(newValue: T) {
+			// 		rawValue = newValue;
+			// 		hasValue = true;
+
+			// 		if (self.backend.hasRemoteRuntimes && !scheduled) {
+			// 			scheduled = true;
+			// 			// Samla ihop alla ändringar inom samma bildruta och skicka bara det SENASTE värdet!
+			// 			requestAnimationFrame(() => {
+			// 				scheduled = false;
+			// 				if (!self.backend.hasRemoteRuntimes) return;
+
+			// 				void self.backend.sendRaw(
+			// 					{ type: "channel:update", topic, data: rawValue },
+			// 					{
+			// 						from: { wManagerId: self.wManagerId, winId: "system", parentId: null },
+			// 						to: { type: "broadcast" },
+			// 					},
+			// 				);
+			// 			});
+			// 		}
+			// 	},
+			// } as any;
 
 			this.channels.set(topic, entry!);
 
@@ -427,8 +468,8 @@ export class WindowManager {
 	// --------------------------------------------------
 	// OPEN
 	// --------------------------------------------------
-
-	open<TProps extends Record<string, unknown> = Record<string, unknown>, TData = unknown>(
+	// open<TProps extends Record<string, unknown> = Record<string, unknown>, TData = unknown>(
+	open<TProps extends object = Record<string, unknown>, TData = unknown>(
 		component: Component<any>,
 		options: OpenWindowOptions<TProps, TData> = {},
 	): WindowInstance<TProps, TData> {
@@ -591,7 +632,8 @@ export class WindowManager {
 	// --------------------------------------------------
 	// PROPS (LOKALT UI-STATE)
 	// --------------------------------------------------
-	updateProps<TProps extends Record<string, unknown>>(
+	// updateProps<TProps extends Record<string, unknown>>(
+	updateProps<TProps extends object>(
 		props: Partial<TProps>,
 		win?: WindowInstance,
 	): void {

@@ -58,17 +58,15 @@ import { page } from "$app/state";
 
 import Wallpaper from "#lib/Wallpaper.svelte";
 
-import WindowHost from "#lib/WindowHost.svelte";
+import WindowHost from "#lib/svelte-winmanager/WindowHost.svelte";
 
-import { initializeWindowManager } from "#lib/windowManager.svelte.ts";
-import { getAllRegisteredKeys, registerComponents } from "#lib/windowComponentRegistry.ts";
+import { initializeWindowManager } from "#lib/svelte-winmanager/windowManager.svelte.ts";
+import { getAllRegisteredKeys, registerComponents } from "#lib/svelte-winmanager/windowComponentRegistry.ts";
 
 import WindowA from "./window_A.svelte";
 import WinGraphA from "./WinGraph_A.svelte";
 
 import WindowB from "./window_B.svelte";
-
-import debug from "./debug.svelte";
 
 import WindowATitlebar from "./window_A_titlebar.svelte";
 
@@ -88,16 +86,6 @@ const wManager = initializeWindowManager({
 onMount(() => {
 	// Starta inte huvudappens fönster om detta är ett detachat fönster
 	if (page.url.searchParams.has("winId")) return;
-
-	wManager.open(debug, {
-		title: "🪟 debug",
-		// Reparent this window to the window with ID 1 (Window A)
-		// renderTargetWinId: "1",
-		width: 700,
-		height: 600,
-		left: 250,
-		top: 800,
-	});
 
 	wManager.open(WindowA, {
 		title: "🪟 Window A",
