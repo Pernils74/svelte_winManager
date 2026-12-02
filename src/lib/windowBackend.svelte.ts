@@ -63,7 +63,9 @@ export type WindowMessage =
 	| { type: "system:close" }
 	| { type: "system:hello" }
 	| { type: "system:ack" }
-	| { type: "system:bye" };
+	| { type: "system:bye" }
+	| { type: "channel:request"; topic: string }
+	| { type: "channel:update"; topic: string; data: unknown };
 
 export interface WindowEndpoint {
 	wManagerId: string;
@@ -148,6 +150,8 @@ export interface WindowBackend {
 		componentKey: string,
 		callback: RawMessageCallback,
 	): () => void;
+	onBroadcast(handler: RawMessageCallback): () => void; // <-- Endast signaturen här!
+
 	destroy(): void;
 }
 
@@ -346,6 +350,10 @@ function isTransportPacket(
 		case "system:close":
 			return recipient.type === "window";
 
+		case "channel:request":
+		case "channel:update":
+			return recipient.type === "broadcast" && typeof message.topic === "string";
+
 		default:
 			return false;
 	}
@@ -367,6 +375,9 @@ export class WindowBackendManager implements WindowBackend {
 	private destroyed = false;
 
 	private remoteEndpoints = $state(new Set<string>());
+
+	// I WindowBackendManager:
+	private broadcastHandlers = new Set<(packet: WindowTransportPacket) => void>();
 
 	get hasRemoteRuntimes(): boolean {
 		return this.remoteEndpoints.size > 0;
@@ -705,9 +716,7 @@ export class WindowBackendManager implements WindowBackend {
 	): Promise<void> {
 		this.assertAlive();
 
-		if (
-			this.target === "tauri-window"
-		) {
+		if (isTauri()) {
 			await this.closeTauriWindow(
 				winId,
 			);
@@ -778,10 +787,8 @@ export class WindowBackendManager implements WindowBackend {
 		if (isTauri()) {
 			const modulePath = "@tauri-apps/api/event";
 			const api = await import(/* @vite-ignore */ modulePath) as TauriEventApi;
-			await api.emit(
-				options.to.type === "group" ? TAURI_GROUP_EVENT : tauriEventName(options.to.endpoint.winId),
-				packet,
-			);
+			const eventName = options.to.type === "window" ? tauriEventName(options.to.endpoint.winId) : TAURI_GROUP_EVENT;
+			await api.emit(eventName, packet);
 
 			return;
 		}
@@ -869,6 +876,14 @@ export class WindowBackendManager implements WindowBackend {
 			if (!current) return;
 			current.delete(callback);
 			if (current.size === 0) this.groupListeners.delete(key);
+		};
+	}
+
+	onBroadcast(handler: RawMessageCallback): () => void {
+		this.assertAlive();
+		this.broadcastHandlers.add(handler);
+		return () => {
+			this.broadcastHandlers.delete(handler);
 		};
 	}
 
@@ -990,6 +1005,13 @@ export class WindowBackendManager implements WindowBackend {
 			new URLSearchParams(globalThis.location.search).get("winId") === value.to.endpoint.winId
 		) {
 			globalThis.close();
+			return;
+		}
+
+		if (value.to.type === "broadcast") {
+			for (const handler of this.broadcastHandlers) {
+				handler(value);
+			}
 			return;
 		}
 

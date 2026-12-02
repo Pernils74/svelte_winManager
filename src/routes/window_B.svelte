@@ -1,177 +1,110 @@
 <script lang="ts">
-import { getWindowManager } from "#lib/windowManager.svelte.ts";
 import type { WindowComponentProps } from "#lib/windowManager.svelte.ts";
+import { getWindowManager } from "#lib/windowManager.svelte.ts";
+import { windowABContract } from "./windowABContract.ts";
 
-import WindowRegistryDebug from "#lib/WindowRegistryDebug.svelte";
-
-import BroadcastChannelRenderTargetMonitor from "./BroadcastChannelRenderTargetMonitor.svelte";
-
-export interface WindowBProps {
-	msg?: string;
-	counter?: number;
-	shared?: Record<string, unknown> & { msg2?: string };
+export interface WindowBLocalProps {
+	localNote?: string;
 }
 
 let {
-	// win = $bindable(),
 	win,
 	winId,
 	renderTargetWinId,
-}: WindowComponentProps & WindowBProps = $props();
+}: WindowComponentProps<WindowBLocalProps> = $props();
 
 const wManager = getWindowManager();
+const store = wManager.useContract(windowABContract);
 
-function updateCounter() {
-	wManager.updateProps({
-		counter: (win.props.counter as number ?? 0) + 1,
-	}, win);
+// Initiera lokalt UI-state per MDI-fönster (klonas vid duplicering, isolerat per fönster)
+win.props.localNote ??= "Egen anteckning för detta fönster";
+
+async function handleIncrement() {
+	await store.actions.incrementCounter();
 }
-
-function updateTextFromB(value: string) {
-	wManager.updateProps({
-		msg: value,
-	}, win);
-}
-
-function reparentToRoot() {
-	const bounds = win.boundingEl?.getBoundingClientRect();
-	if (!bounds) return;
-
-	wManager.reparent(winId, "root", {
-		left: bounds.left,
-		top: bounds.top,
-		width: bounds.width,
-		height: bounds.height,
-	});
-}
-
-function detachToTab() {
-	wManager.detachWindow(win, "browser-tab");
-}
-
-function detachToWindow() {
-	wManager.detachWindow(win, "browser-window");
-}
-
-// $effect(() => {
-// 	console.log("prop i B: ", win.props);
-// });
 </script>
 
 <div class="window-container">
 	<h3>{win.title}</h3>
 
-	<!-- <WindowRegistryDebug {wManager} /> -->
-
 	<p>
-		WinId: <strong> {winId}     </strong><br>
-		ParentId: <strong> {win.parentId}     </strong><br>
-		RenderTargetWinId: <strong>{renderTargetWinId ?? "root"}     </strong><br>
-		wManagerId: <strong>{win.wManagerId ?? "root"}</strong><br>
-		Antal wins: <strong> {wManager.winCount}     </strong>
+		WinId: <strong>{winId}</strong><br />
+		ParentId: <strong>{win.parentId ?? "root"}</strong><br />
+		RenderTargetWinId: <strong>{renderTargetWinId ?? "root"}</strong><br />
+		wManagerId: <strong>{win.wManagerId ?? "root"}</strong><br />
+		Antal wins: <strong>{wManager.winCount}</strong>
 	</p>
-	<p>
-	</p>
-	<!-- <p>
-		Parent wManagerId: <strong>{wManager.find(win.renderTargetWinId )?.wManagerId?? "root"}</strong><br>
-		Parent wManagerId: <strong>{wManager.find(renderTargetWinId )?.wManagerId?? "root"}</strong>
-	</p> -->
-	<!-- <BroadcastChannelRenderTargetMonitor
-		currentWinId={win.winId}
-		parentId={win.parentId}
-		renderTargetWinId={wManager.find(win.renderTargetWinId)?.renderTargetWinId ?? undefined}
-	/> -->
 
 	<hr />
 
-	
-
 	<p>
-		Received prop:
-		<code>{String(win.props.msg ?? "")}</code>
+		Envägs från A:
+		<code>{store.data.oneWayMsg}</code>
 	</p>
 
-	envägs 
-	<input
-		type="text"
-		value={String(win.props.msg ?? "")}
-			oninput={(event) =>
-			updateTextFromB(event.currentTarget.value)}
+	<label>
+		2-vägs (A ↔ B)
+		<input
+			type="text"
+			value={store.data.sharedMsg}
+			oninput={(e) => {
+				store.data = { ...store.data, sharedMsg: e.currentTarget.value };
+			}}
+			placeholder="Type text..."
+		/>
+	</label>
 
-		placeholder="Update prop from Window B..."
-	/>
-
-    2 vägs
-	<input type="text" 
-	bind:value={(win.props as WindowBProps).shared!.msg2}
-	placeholder="Type text..." />
-	
-	<!-- <input
-	bind:value={win.props.shared.msg2} 
-		type="text"
-		value={((win.props as WindowBProps).shared?.msg2 ?? "")}
-		oninput={(event) => {
-			const props = win.props as WindowBProps;
-			const shared = props.shared ?? {} as Record<string, unknown> & { msg2?: string };
-			shared.msg2 = event.currentTarget.value;
-			props.shared = shared;
-			win.props = props as typeof win.props;
-		}}
-		placeholder="Type text..."
-	/> -->
-
-
-
+	<label>
+		Lokalt UI-state (klonas vid duplicering, synkas ej mellan kopior)
+		<input
+			type="text"
+			bind:value={win.props.localNote}
+			placeholder="Skriv lokal anteckning..."
+		/>
+	</label>
 
 	<hr />
 
-	<h4>Counter Demo</h4>
+	<h4>RPC Action Demo</h4>
 
 	<p>
-		Counter:
-		<strong>{Number(win.props.counter ?? 0)}</strong>
+		Counter (styrd via RPC i Window A):
+		<strong>{store.data.counter}</strong>
 	</p>
 
-	<button onclick={updateCounter}>
-		➕ Increment Counter
+	<button onclick={handleIncrement}>
+		➕ Increment Counter (RPC)
 	</button>
+
 	<hr />
 
-{#if win.props}
-  {@const propText =JSON.stringify($state.snapshot(win.props), null, 2)}
-    <pre>{propText}</pre>
-  {:else}
-    <p> inget</p>
-{/if}
-
-	<!-- <div class="actions">
-		<button
-			onclick={reparentToRoot}
-			disabled={renderTargetWinId === "root"}
-		>
-			🖥️ Reparent To Root
-		</button>
-
-		<button onclick={detachToTab}>
-			📑 Detach To Tab
-		</button>
-
-		<button onclick={detachToWindow}>
-			🪟 Detach To Window
-		</button>
-	</div> -->
+	<pre>{JSON.stringify(
+		{
+			contractData: store.data,
+			localWindowProps: $state.snapshot(win.props),
+		},
+		null,
+		2,
+	)}</pre>
 </div>
 
 <style>
 .window-container {
-	/* box-sizing: border-box; */
 	display: flex;
 	flex-direction: column;
-	background: white;
+	gap: 0.5rem;
 	padding: 1rem;
 	background-color: rgb(243, 245, 247);
 	width: 100%;
 	height: 100%;
+	overflow: auto;
+}
+
+label {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	font-weight: 600;
 }
 
 code,
