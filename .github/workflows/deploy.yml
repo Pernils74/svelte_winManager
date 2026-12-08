@@ -23,24 +23,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Installera Deno v2
       - name: Setup Deno
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
-      # Kör installation. Deno v2 läser av package.json automatiskt.
       - name: Install dependencies
         run: deno install
 
-      # Kör bygget. Deno mappar automatiskt "task build" till "vite build" i package.json.
       - name: Build
         env:
           BASE_PATH: "/${{ github.event.repository.name }}"
         run: deno task build
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: "dist/"
 
