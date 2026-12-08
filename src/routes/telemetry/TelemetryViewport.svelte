@@ -1,8 +1,8 @@
 <script lang="ts">
 import { getWindowManager, type WindowComponentProps } from "#lib/svelte-winmanager/windowManager.svelte.ts";
 import { onMount } from "svelte";
-import { winGraphContract } from "./winGraphContract.ts";
-import GraphView, { type RenderStats } from "./WinGraphView.svelte";
+import { telemetryContract } from "./telemetry.contract.ts";
+import GraphView, { type RenderStats } from "./PointCloudPlot.svelte";
 
 interface WinGraphBLocalProps {
 	autoRegulate?: boolean;
@@ -11,7 +11,7 @@ interface WinGraphBLocalProps {
 let { win }: WindowComponentProps<WinGraphBLocalProps> = $props();
 
 const wManager = getWindowManager();
-const stream = wManager.useContract(winGraphContract);
+const stream = wManager.useContract(telemetryContract);
 
 let stats = $state<RenderStats>({ fps: 0, renderMs: 0 });
 let batchAdjustment = $state(0);

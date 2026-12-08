@@ -1,14 +1,14 @@
 import { defineWindowContract } from "#lib/svelte-winmanager/windowContract.svelte.ts";
-import type { PointCloud } from "./WinGraphView.svelte";
+import type { PointCloud } from "./PointCloudPlot.svelte";
 
-export interface WinGraphStreamData {
+export interface PointCloudStreamData {
 	cloud: PointCloud | null;
 	pointsPerBatch: number;
 	updateMs: number;
 }
 
-export const winGraphContract = defineWindowContract<
-	WinGraphStreamData,
+export const telemetryContract = defineWindowContract<
+	PointCloudStreamData,
 	{ setPointsPerBatch: (newBatch: number) => Promise<void> }
 >("demo:wingraph-3d", {
 	data: {

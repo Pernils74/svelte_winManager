@@ -46,6 +46,10 @@ https://github.com/Pernils74/svelte_winManager/blob/nyaste/src/routes/WinGraph_A
 https://github.com/Pernils74/svelte_winManager/blob/nyaste/src/routes/WinGraph_B.svelte
 
 
+https://github.com/Pernils74/svelte_winManager/blob/nyaste/src/lib/svelte-winmanager/windowManager.svelte.ts
+https://github.com/Pernils74/svelte_winManager/blob/nyaste/src/lib/svelte-winmanager/windowSync.svelte.ts
+https://github.com/Pernils74/svelte_winManager/blob/nyaste/src/lib/svelte-winmanager/windowRpc.ts
+https://github.com/Pernils74/svelte_winManager/blob/nyaste/src/lib/svelte-winmanager/windowBackend.svelte.ts
 -->
 
 
@@ -64,7 +68,7 @@ import { initializeWindowManager } from "#lib/svelte-winmanager/windowManager.sv
 import { getAllRegisteredKeys, registerComponents } from "#lib/svelte-winmanager/windowComponentRegistry.ts";
 
 import WindowA from "./window_A.svelte";
-import WinGraphA from "./WinGraph_A.svelte";
+import WinGraphA from "./telemetry/TelemetryProducer.svelte";
 
 import WindowB from "./window_B.svelte";
 
@@ -98,7 +102,7 @@ onMount(() => {
 	});
 
 	wManager.open(WinGraphA, {
-		title: "🪟 Window graph A",
+		title: "📡  Point Data Streamer",
 		width: 600,
 		height: 700,
 		left: 850,

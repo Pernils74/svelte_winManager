@@ -1,14 +1,14 @@
 <script lang="ts">
 import { getWindowManager, type WindowComponentProps } from "#lib/svelte-winmanager/windowManager.svelte.ts";
 import { onDestroy, onMount } from "svelte";
-import { winGraphContract } from "./winGraphContract.ts";
-import WinGraph_B from "./WinGraph_B.svelte";
-import GraphView, { type PointCloud, type RenderStats } from "./WinGraphView.svelte";
+import { telemetryContract } from "./telemetry.contract.ts";
+import Viewport from "./TelemetryViewport.svelte";
+import GraphView, { type PointCloud, type RenderStats } from "./PointCloudPlot.svelte";
 
 const wManager = getWindowManager();
-const stream = wManager.useContract(winGraphContract);
+const stream = wManager.useContract(telemetryContract);
 
-let { renderTargetWinId }: WindowComponentProps = $props();
+let { win, renderTargetWinId }: WindowComponentProps = $props();
 
 let pointsPerBatch = $state(5000);
 let updateMs = $state(50);
@@ -66,7 +66,7 @@ function stop() {
 onDestroy(stop);
 
 function openGraph() {
-	wManager.open(WinGraph_B, {
+	wManager.open(Viewport, {
 		title: "📈 Plotly 3D Stream",
 		width: 800,
 		height: 550,
@@ -74,12 +74,16 @@ function openGraph() {
 		top: 40,
 	});
 }
+
+$effect(() => {
+	win.title = `📡 Live Point Data Stream (Parent: ${renderTargetWinId ?? "root"})`;
+});
 </script>
 
 <div class="window-container">
 	<div class="controls-panel">
-		<h4>📡 Live Data Stream</h4>
-		<p>Parent: <strong>{renderTargetWinId ?? "root"}</strong></p>
+		<!-- <h4>📡 Live Point Data Stream</h4> -->
+		<!-- <p>Parent: <strong>{renderTargetWinId ?? "root"}</strong></p> -->
 
 		<div class="inputs">
 			<label>

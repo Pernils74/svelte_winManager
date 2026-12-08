@@ -346,42 +346,46 @@ export class WindowManager {
 				get data() {
 					return rawValue as T;
 				},
+				// set data(newValue: T) {
+				// 	rawValue = newValue;
+				// 	hasValue = true;
+				// 	if (self.backend.hasRemoteRuntimes) {
+				// 		void self.backend.sendRaw(
+				// 			{ type: "channel:update", topic, data: newValue },
+				// 			{
+				// 				from: { wManagerId: self.wManagerId, winId: "system", parentId: null },
+				// 				to: { type: "broadcast" },
+				// 			},
+				// 		);
+				// 	}
+				// },
+
 				set data(newValue: T) {
+					// Avbryt direkt om minnespekaren är oförändrad
+					if (hasValue && Object.is(rawValue, newValue)) {
+						return;
+					}
+
 					rawValue = newValue;
 					hasValue = true;
-					if (self.backend.hasRemoteRuntimes) {
-						void self.backend.sendRaw(
-							{ type: "channel:update", topic, data: newValue },
-							{
-								from: { wManagerId: self.wManagerId, winId: "system", parentId: null },
-								to: { type: "broadcast" },
-							},
-						);
+
+					if (self.backend.hasRemoteRuntimes && !scheduled) {
+						scheduled = true;
+						queueMicrotask(() => {
+							scheduled = false;
+							if (!self.backend.hasRemoteRuntimes) return;
+
+							void self.backend.sendRaw(
+								{ type: "channel:update", topic, data: rawValue },
+								{
+									from: { wManagerId: self.wManagerId, winId: "system", parentId: null },
+									to: { type: "broadcast" },
+								},
+							);
+						});
 					}
 				},
 			} as any;
-			// 	set data(newValue: T) {
-			// 		rawValue = newValue;
-			// 		hasValue = true;
-
-			// 		if (self.backend.hasRemoteRuntimes && !scheduled) {
-			// 			scheduled = true;
-			// 			// Samla ihop alla ändringar inom samma bildruta och skicka bara det SENASTE värdet!
-			// 			requestAnimationFrame(() => {
-			// 				scheduled = false;
-			// 				if (!self.backend.hasRemoteRuntimes) return;
-
-			// 				void self.backend.sendRaw(
-			// 					{ type: "channel:update", topic, data: rawValue },
-			// 					{
-			// 						from: { wManagerId: self.wManagerId, winId: "system", parentId: null },
-			// 						to: { type: "broadcast" },
-			// 					},
-			// 				);
-			// 			});
-			// 		}
-			// 	},
-			// } as any;
 
 			this.channels.set(topic, entry!);
 
