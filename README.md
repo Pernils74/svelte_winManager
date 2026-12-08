@@ -2,6 +2,9 @@
 
 A lightweight, reactive **Multiple Document Interface (MDI)** window management framework built for **Svelte 5** and **Tauri**. It provides nested windows, snapping, docking, reparenting, cloning, and seamless cross-window state & RPC synchronization across browser tabs, popup windows, and native Tauri webviews.
 
+👉 **[Try the Live Demo](https://pernils74.github.io/svelte_winManager/)**
+
+
 ---
 
 ## Key Features
